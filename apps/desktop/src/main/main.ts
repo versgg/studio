@@ -13,6 +13,7 @@ import { runChromeCheck, runUiCheck } from './ui-check'
 import { MIN_WINDOW } from '../shared/window'
 import { readSettings, writeSetting } from './files'
 import { log, startLog } from './log'
+import { SCHEME as STUDIO_SCHEME, folderFromLink, inboxDir, linkInArgs, pending as inboxPending, place as inboxPlace } from './inbox'
 
 // Cached thumbnails and waveforms are served to the renderer through studio-file://,
 // limited to the projects folder (the dev renderer runs on http:// and can't read file://).
@@ -63,6 +64,38 @@ engine.on('status', (status) => {
   for (const w of BrowserWindow.getAllWindows()) w.webContents.send('engine:process', status)
 })
 ipcMain.handle('engine:process', () => engine.status)
+
+// studio://inbox/<folder> (inbox.ts): another app on this computer handed Studio a video. The link reaches the
+// Studio that's open (it holds the single-instance lock and hears 'second-instance'); a Studio started by the link
+// while one is open quits at once. A plain second start still opens a second Studio, as before. Test runs, the bench
+// and page scripts never take the lock.
+const gotLock = testRun || bench || pageScript ? true : app.requestSingleInstanceLock()
+if (!gotLock && linkInArgs(process.argv)) app.quit()
+const inboxPath = () => inboxDir(app.getPath('appData'))
+function inboxArrived() {
+  for (const w of BrowserWindow.getAllWindows()) {
+    if (w.isMinimized()) w.restore()
+    w.show()
+    w.focus()
+    w.webContents.send('inbox:arrived')
+  }
+}
+app.on('second-instance', (_e, argv) => {
+  if (linkInArgs(argv)) inboxArrived()
+})
+// A Mac hands the link over as an event, before or after the window is there (the page takes the inbox when it starts).
+app.on('open-url', (e, url) => {
+  e.preventDefault()
+  if (folderFromLink(url) && app.isReady()) inboxArrived()
+})
+ipcMain.handle('inbox:pending', () => inboxPending(inboxPath()))
+ipcMain.handle('inbox:place', (_e, folder: string, projectDir: string) => {
+  try {
+    return { path: inboxPlace(inboxPath(), String(folder ?? ''), String(projectDir ?? '')) }
+  } catch (e) {
+    return { error: (e as Error).message }
+  }
+})
 
 const timings: Record<string, number> = {}
 const mark = (name: string) => {
@@ -298,7 +331,9 @@ ipcMain.on('bench:done', (_e, result: Record<string, unknown>) => {
 })
 
 app.whenReady().then(() => {
+  if (!gotLock && linkInArgs(process.argv)) return
   startLog()
+  if (app.isPackaged && process.platform !== 'linux' && !testRun) app.setAsDefaultProtocolClient(STUDIO_SCHEME)
   mark('appReady')
   // No menu bar of the system's on Windows and Linux: its accelerators would take Ctrl+Z, Ctrl+B
   // and friends from the page. A Mac needs one for Cmd+C/V/X/A/Z in text fields and Cmd+Q/H/M

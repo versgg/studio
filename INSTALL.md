@@ -149,16 +149,18 @@ Write `~/.local/share/applications/studio.desktop`, so Studio is in the app list
 Type=Application
 Name=Studio
 GenericName=Video editor
-Exec=STUDIO/node_modules/electron/dist/electron STUDIO/apps/desktop
+Exec=STUDIO/node_modules/electron/dist/electron STUDIO/apps/desktop %u
 Path=STUDIO
 Icon=STUDIO/apps/desktop/assets/icon.png
 Terminal=false
 Categories=AudioVideo;Video;AudioVideoEditing;
 StartupWMClass=studio
 StartupNotify=true
+MimeType=x-scheme-handler/studio;
 ```
 
 - Make it executable with `chmod +x`.
+- Run `xdg-mime default studio.desktop x-scheme-handler/studio`, so `studio://` links (another app handing Studio a video) open Studio.
 - If there's a `~/Desktop` folder, copy it there too. On GNOME, also run `gio set ~/Desktop/studio.desktop metadata::trusted true`.
 - On Ubuntu 23.10 and later (`sysctl kernel.apparmor_restrict_unprivileged_userns` prints 1), Studio started from the dock or the app grid stops at once with "The SUID sandbox helper binary was found, but is not configured correctly", though it starts from a terminal. Give its Electron an AppArmor profile, as Ubuntu does for Chrome and VS Code. This needs the user's password, so hand them the command:
 

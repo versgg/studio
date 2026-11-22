@@ -119,6 +119,13 @@ const api: StudioApi = {
     downloadList: (project) => ipcRenderer.invoke('download:list', project),
     downloadCancel: (id) => ipcRenderer.invoke('download:cancel', id),
     downloadImported: (id) => ipcRenderer.invoke('download:imported', id),
+    inboxPending: () => ipcRenderer.invoke('inbox:pending'),
+    inboxPlace: (folder, projectDir) => ipcRenderer.invoke('inbox:place', folder, projectDir),
+    onInbox: (cb) => {
+      const h = () => cb()
+      ipcRenderer.on('inbox:arrived', h)
+      return () => ipcRenderer.removeListener('inbox:arrived', h)
+    },
     onDownloadJob: (cb) => {
       const h = (_e: unknown, j: DownloadJob) => cb(j)
       ipcRenderer.on('download:job', h)

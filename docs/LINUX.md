@@ -107,15 +107,17 @@ Replace `/path/to/studio` with the folder you cloned. The launcher is a `.deskto
 Type=Application
 Name=Studio
 GenericName=Video editor
-Exec=/path/to/studio/node_modules/electron/dist/electron /path/to/studio/apps/desktop
+Exec=/path/to/studio/node_modules/electron/dist/electron /path/to/studio/apps/desktop %u
 Path=/path/to/studio
 Icon=/path/to/studio/apps/desktop/assets/icon.png
 Terminal=false
 Categories=AudioVideo;Video;AudioVideoEditing;
 StartupWMClass=studio
 StartupNotify=true
+MimeType=x-scheme-handler/studio;
 ```
 
+- `%u` and `MimeType` let other apps on the computer hand Studio a video: they put it in Studio's inbox (`~/.config/Studio/inbox`, `src/main/inbox.ts`) and open `studio://inbox/<folder>`, which reaches the open Studio or starts one. Make it the handler once: `xdg-mime default studio.desktop x-scheme-handler/studio`.
 - `desktopName` in `apps/desktop/package.json` is `studio.desktop`, so the window is matched to the launcher (its icon and name in the dock).
 - Apps started from the dock get GNOME's PATH, without nvm or `~/.local/bin`. Studio needs neither: Electron is called by its own path, FFmpeg is in `/usr/bin`, and `claude` is looked for in `~/.local/bin` by name (`findClaude` in `src/main/dub-read.ts`).
 

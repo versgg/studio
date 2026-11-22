@@ -155,6 +155,8 @@ export async function runUiCheck(win: BrowserWindow, out: string, clips: string[
   fs.mkdirSync(out, { recursive: true })
   // Send to Director writes to a test inbox, never Director's own (scripts/ui-check.mjs sets one).
   process.env.STUDIO_DIRECTOR_INBOX ||= path.join(path.dirname(exportDir), 'director-inbox')
+  // Studio's own inbox (another app handing Studio a video) is the run's own too.
+  process.env.STUDIO_INBOX ||= path.join(path.dirname(exportDir), 'studio-inbox')
   if (process.env.STUDIO_UI_PROBE) return runProbe(win, out)
   win.webContents.setFrameRate(30)
   const results: Result[] = []
@@ -5083,6 +5085,40 @@ export async function runUiCheck(win: BrowserWindow, out: string, clips: string[
       console.log(`[ui-check] FAIL ${tiny}: ${(e as Error).message}`)
     } finally {
       win.setSize(was[0], was[1])
+    }
+  }
+
+  // Studio's inbox (main/inbox.ts): another app on the computer hands over a video (a folder with video.mp4 and
+  // send.json, as a studio:// link announces it); it becomes a new project of that name, the video moved into the
+  // project's downloads folder, in the library and on the timeline, and the inbox is empty after. Last, as it leaves
+  // the new project open.
+  const handed = 'Inbox: a video another app hands over becomes a new project, the video in its downloads and on the timeline'
+  if (!only || only.test(handed)) {
+    try {
+      const inbox = process.env.STUDIO_INBOX!
+      fs.rmSync(inbox, { recursive: true, force: true })
+      const dir = path.join(inbox, '20261122-213000-from-another-app')
+      fs.mkdirSync(dir, { recursive: true })
+      fs.copyFileSync(clips[0], path.join(dir, 'video.mp4'))
+      fs.writeFileSync(path.join(dir, 'send.json'), JSON.stringify({ version: 1, app: 'An ad finder', createdAt: new Date().toISOString(), name: 'From another app', video: 'video.mp4', source: { url: 'https://example.com/ad', label: 'The ad' } }))
+      // a half-written one waits
+      fs.mkdirSync(path.join(inbox, '20261122-213001-still-writing.partial'))
+      const before = await js(`return (await __t.snap()).dir`)
+      win.webContents.send('inbox:arrived')
+      const got = await js(`const s = await __t.until(async () => { const x = await __t.snap(); const main = x.project.tracks.find((t) => t.main); return x.dir !== ${JSON.stringify(before)} && main && main.clips.length === 1 && x }, 60000, 'the new project with its clip')
+        const toast = await __t.until(() => __t.qa('.toast').map((t) => t.textContent).find((t) => /is a new project/.test(t)), 5000, 'the toast')
+        return { dir: s.dir, name: __t.q('.project-name')?.textContent, media: s.project.media.map((m) => m.path), startUs: s.project.tracks.find((t) => t.main).clips[0].startUs, toast }`)
+      if (got.name !== 'From another app') throw new Error(`the project is called ${got.name}`)
+      if (got.media.length !== 1 || path.dirname(got.media[0]) !== path.join(got.dir, 'downloads') || path.basename(got.media[0]) !== 'From another app.mp4') throw new Error(`its media is ${JSON.stringify(got.media)}`)
+      if (got.startUs !== 0) throw new Error(`the clip starts at ${got.startUs}`)
+      if (fs.existsSync(dir)) throw new Error('the hand-over is still in the inbox')
+      if (!fs.existsSync(path.join(inbox, '20261122-213001-still-writing.partial'))) throw new Error('the half-written one was touched')
+      await shot('29-inbox-new-project')
+      results.push({ step: handed, ok: true, detail: got.toast })
+      console.log(`[ui-check] ok   ${handed} ${JSON.stringify(got.toast)}`)
+    } catch (e) {
+      results.push({ step: handed, ok: false, detail: (e as Error).message })
+      console.log(`[ui-check] FAIL ${handed}: ${(e as Error).message}`)
     }
   }
 

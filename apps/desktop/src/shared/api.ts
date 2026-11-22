@@ -10,6 +10,9 @@ export type { Stem, StemsJob } from './stems'
 
 /** A link looked up for Media › Download (main/download.ts `Probe`). */
 export type DownloadProbe = { probe: string; url: string; platform: string; platformLabel: string; title: string; uploader?: string; duration: number; ladder: { id: string; label: string; res?: string }[]; thumb: string | null }
+/** A video another app handed Studio (main/inbox.ts `InboxItem`). */
+export type InboxItem = { folder: string; name: string; video: string; app: string; source: { url: string; label: string } | null }
+
 /** A download into a project (main/download.ts `DownloadJob`). */
 export type DownloadJob = { id: string; project: string; url: string; title: string; platform: string; kind: 'mp4' | 'mp3'; quality: string; vmake: string; serverId: string; state: 'queued' | 'working' | 'saving' | 'saved' | 'failed' | 'cancelled'; stage: string; fraction: number; file?: string; bytes?: number; error?: string; imported?: boolean; startedAt: number }
 
@@ -330,6 +333,12 @@ export interface StudioApi {
     downloadCancel(id: string): Promise<DownloadJob | null>
     /** The page put a saved download in its project's library. */
     downloadImported(id: string): Promise<void>
+    /** Videos another app handed Studio (src/main/inbox.ts), each to become a new project: the oldest first. */
+    inboxPending(): Promise<InboxItem[]>
+    /** Moves a handed-over video into the project's downloads folder and clears it from the inbox. */
+    inboxPlace(folder: string, projectDir: string): Promise<{ path: string } | ServiceError>
+    /** Called when a studio:// link says something new is in the inbox. */
+    onInbox(cb: () => void): () => void
     onDownloadJob(cb: (job: DownloadJob) => void): () => void
     /** What speaks a voice (by its key in the tab): an ElevenLabs voice, a clone from a sound, or its old sound; null: the one found. */
     translateChooseVoice(project: string, key: string, choice: TrVoiceChoice | null): Promise<void>

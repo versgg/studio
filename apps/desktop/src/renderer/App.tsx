@@ -19,6 +19,7 @@ import { MEDIA_MIME } from './LibraryBlocks'
 import { TEXT_MIME } from './LibraryTabs'
 import { initTranslate } from './translate'
 import { initDownloads } from './downloads'
+import { initInbox } from './inbox'
 import { initCapcut } from './capcutImport'
 import { TimelinePanel } from './Timeline'
 
@@ -231,6 +232,7 @@ export function App() {
     initDub()
     initTranslate()
     initDownloads()
+    initInbox()
     initCapcut()
     return installShortcuts()
   }, [])
