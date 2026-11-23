@@ -5,7 +5,7 @@ import { askDirector } from './director'
 import { keysFor, keysLabel } from './keymap'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { setUi as setAudioUi } from './audioState'
-import { isTranslatedLine } from './wordsSaid'
+import { canChangeWords } from './wordsSaid'
 import {
   breakCompound,
   call,
@@ -30,6 +30,7 @@ import {
   selectAll,
   setState,
   splitAtPlayhead,
+  splitAtShots,
   useStore,
   type MenuEntry,
 } from './store'
@@ -105,6 +106,8 @@ export function clipMenu(): MenuEntry[] {
     { label: 'Delete', keys: keysFor('del'), run: deleteSelection },
     'sep',
     { label: 'Split at playhead', keys: keysFor('split'), run: splitAtPlayhead, disabled: !underPlayhead },
+    // A long clip that's an edit rendered as one file: split at its cuts, to the frame.
+    ...(one && media?.kind === 'video' && !media.missing && one.clip.durationUs >= 1_000_000 ? [{ label: 'Split where the shots change', run: () => void splitAtShots(one.clip.id) } as MenuEntry] : []),
     ...(one && (media?.kind === 'audio' || media?.hasAudio)
       ? [{ label: 'Edit in Audio', run: () => editInAudio(one.clip.id) } as MenuEntry]
       : []),
@@ -119,8 +122,8 @@ export function clipMenu(): MenuEntry[] {
     ...(one?.track.main && media?.kind === 'video' ? [{ label: 'Remove text with Vmake…', run: () => openVmake({ mediaId: media.id, clipId: one.clip.id }) }] : []),
     ...(one?.track.main && media?.kind === 'video' ? [{ label: 'Dub…', run: () => openDub({ mediaId: media.id, clipId: one.clip.id }) }] : []),
     ...(speaking.length ? [{ label: 'Change voice…', run: () => openChangeVoice({ clipIds: speaking }) }] : []),
-    // One sentence a translation or a dub said: its words, to change and have said again.
-    ...(one && (dubbed || isTranslatedLine(one.clip.id)) ? [{ label: 'Change words said…', run: () => openChangeWords(one.clip.id) }] : []),
+    // One sentence a translation, a dub or a Studio voiceover said: its words, to change and have said again.
+    ...(one && (dubbed || canChangeWords(one.clip.id)) ? [{ label: 'Change words said…', run: () => openChangeWords(one.clip.id) }] : []),
     ...(dubbed ? [{ label: dubbed === 1 ? 'Reroll voice' : `Reroll voice (${dubbed} sentences)`, run: () => void rerollClips(sel) }] : []),
     ...(sel.some(isCompound) ? [{ label: 'Break compound clip', keys: keysFor('breakCompound'), run: breakCompound }] : []),
     'sep',

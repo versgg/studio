@@ -92,7 +92,7 @@ export function ChangeWordsDialog() {
       {line === null ? (
         <p className="pd-note">Reading what’s said…</p>
       ) : line === 'none' ? (
-        <p className="pd-note">This sound isn’t a sentence a translation or a dub said, so there are no words to change.</p>
+        <p className="pd-note">Studio doesn’t know what this sound says or which voice said it. Words can be changed in sentences a translation or a dub said, and in voiceovers made in Audio › Voice.</p>
       ) : (
         <>
           <label className="pd-field pd-words">

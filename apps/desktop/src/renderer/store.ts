@@ -1731,6 +1731,37 @@ export function openVmake(target: { mediaId: string; clipId?: string }) {
   setState({ dialog: 'vmake', vmakeTarget: target })
 }
 
+/**
+ * Split where the shots change (right-click on a video clip): the clip split at every cut in the
+ * stretch it plays, to the frame, as one undo step (shared/shots.ts finds them).
+ */
+export async function splitAtShots(clipId: string) {
+  const scope = projectScope()
+  const found = findClip(state.snap, clipId)
+  const media = found && mediaById(state.snap, found.clip.mediaId)
+  if (!found || !media || media.kind !== 'video' || media.missing) return
+  const c = found.clip
+  if (c.reverse) return toast('A reversed clip can’t be split at its cuts. Turn Reverse off first.')
+  const speed = c.speed ?? 1
+  const task = startTask('Finding where the shots change', 'shots', clipId)
+  patchTask(task, { stage: 'Looking at every frame', fraction: 0.3, waiting: true })
+  const r = await window.studio.services.shotCuts({ path: media.path, inS: c.inUs / 1e6, durS: (c.durationUs * speed) / 1e6 })
+  if ('error' in r) return endTask(task, `Couldn’t look for the cuts: ${r.error}`)
+  // Seconds into the file, to the timeline; a cut right at either end splits nothing.
+  const times = [...new Set(r.cuts.map((t) => c.startUs + Math.round((t * 1e6 - c.inUs) / speed)))].filter((us) => us > c.startUs + 50_000 && us < c.startUs + c.durationUs - 50_000)
+  if (!times.length) {
+    endTask(task)
+    return toast('No cuts in this clip: it’s one shot.')
+  }
+  try {
+    await scope.engine('timeline.split', { clipId, times, label: 'Split where the shots change' })
+    endTask(task)
+    toast(`Split into ${times.length + 1} clips where the shots change. Ctrl+Z puts it back together.`)
+  } catch (e) {
+    endTask(task, projectChanged(e) ? undefined : (e as Error).message)
+  }
+}
+
 /** Change words said…: a translated or dubbed sentence's words, to change (wordsSaid.ts). */
 export function openChangeWords(clipId: string) {
   setState({ dialog: 'changeWords', wordsTarget: clipId, menu: null })

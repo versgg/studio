@@ -42,6 +42,8 @@ execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i
 execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=280:duration=6.5', '-y', join(work, 'norsk voiceover.wav')])
 // A dialogue two voices speak (the stand-in hears Test Voice ask and Erik answer, in one history item).
 execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=300:duration=5', '-y', join(work, 'dialogue voiceover.wav')])
+// An edit rendered as one file, for Split where the shots change: red, a moving test card, blue (cuts at 2 s and 4 s).
+execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0xC03030:s=360x640:d=2:r=30', '-f', 'lavfi', '-i', 'testsrc2=s=360x640:d=2:r=30', '-f', 'lavfi', '-i', 'color=c=0x3050C0:s=360x640:d=2:r=30', '-filter_complex', '[0][1][2]concat=n=3:v=1:a=0[v]', '-map', '[v]', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-y', join(work, 'three-shots.mp4')])
 // Two sounds for the waveform step: each the first file of a project of its own (the same media id in both).
 execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=300:duration=4', '-y', join(work, 'tone-first.wav')])
 execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=900:duration=6', '-af', "volume='if(lt(mod(t,1),0.5),1,0.1)':eval=frame", '-y', join(work, 'tone-second.wav')])

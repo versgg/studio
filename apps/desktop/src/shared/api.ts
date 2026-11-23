@@ -352,6 +352,12 @@ export interface StudioApi {
     translateCancel(id: string): Promise<TrJob | null>
     /** Change words said: the copy's sentences said again with new words (main/translate.ts `respeak`). */
     translateRespeak(project: string, edits: Record<string, string>): Promise<TrLine[] | ServiceError>
+    /** A Studio voiceover's words with their times (s into the file), its language, and the voice it was said with (main/voiceover-words.ts). */
+    voiceoverWords(project: string, file: string): Promise<{ voice: { voiceId: string; name?: string; modelId: string; languageCode?: string }; lang: string; words: { text: string; start: number; end: number }[] } | ServiceError>
+    /** New words said by a Studio voiceover's own voice, saved beside it; up to 12 % faster to fit `room` s. */
+    voiceoverRespeak(o: { file: string; text: string; room?: number }): Promise<{ out: string; words: { text: string; start: number; end: number }[]; dur: number; tempo: number } | ServiceError>
+    /** Split where the shots change: the cuts in a stretch of a video file, in seconds into the file (shared/shots.ts). */
+    shotCuts(o: { path: string; inS: number; durS: number }): Promise<{ cuts: number[] } | ServiceError>
     /** The words of sound files a translation or a dub said, as written, with their times in each file (main/translate.ts `knownWords`). */
     captionsKnown(project: string, paths: string[]): Promise<Record<string, { lang: string; words: { text: string; start: number; end: number }[] }> | ServiceError>
     /** A translation copy's sentences as they're said now, each with what it said before it was translated. */

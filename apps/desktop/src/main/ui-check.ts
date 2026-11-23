@@ -4654,6 +4654,84 @@ export async function runUiCheck(win: BrowserWindow, out: string, clips: string[
     }
   }
 
+  // Split where the shots change: a clip that's three shots (cuts at 2 s and 4 s) is split at
+  // the cuts to the frame from its right-click menu, as one undo step.
+  const threeShots = path.join(path.dirname(exportDir), 'three-shots.mp4')
+  if (fs.existsSync(threeShots))
+    await step(
+      'Timeline: right-click › Split where the shots change splits a clip at its cuts, to the frame, as one undo step',
+      `const S = window.__studio
+       const back = (await __t.snap()).dir
+       await S.newProject('Shots', '9:16')
+       await __t.until(async () => (await __t.snap()).dir !== back, 5000, 'its own project')
+       try {
+         const imp = await window.studio.engine.call('media.import', { paths: [${JSON.stringify(threeShots)}] })
+         await window.studio.engine.call('timeline.insert', { mediaId: imp.imported[0], atUs: 0 })
+         const main = async () => __t.main(await __t.snap()).filter((c) => c.mediaId === imp.imported[0]).sort((a, b) => a.startUs - b.startUs)
+         const clip = (await __t.until(async () => (await main())[0], 5000, 'the clip'))
+         window.__studioDev.store.setState({ selection: [clip.id], focus: 'timeline' })
+         const el = await __t.until(() => __t.clipEl(clip.id), 5000, 'its clip on the timeline')
+         const r = __t.rect(el)
+         el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 10, clientY: r.top + 10 }))
+         ;(await __t.until(() => __t.qa('.context-menu button').find((b) => b.textContent.includes('Split where the shots change')), 3000, 'the menu item')).click()
+         const pieces = await __t.until(async () => { const m = await main(); return m.length === 3 && m }, 15000, 'three clips')
+         const starts = pieces.map((c) => c.startUs), ins = pieces.map((c) => c.inUs)
+         const near = (a, b) => Math.abs(a - b) <= 34000
+         if (!near(starts[1], 2000000) || !near(starts[2], 4000000) || !near(ins[1], 2000000) || !near(ins[2], 4000000)) throw new Error('split at ' + JSON.stringify({ starts, ins }))
+         if (pieces[0].id !== clip.id) throw new Error('the first piece isn’t the clip itself')
+         await window.studio.engine.call('edit.undo', {})
+         const whole = await main()
+         if (whole.length !== 1 || whole[0].durationUs !== clip.durationUs) throw new Error('one Ctrl+Z didn’t put it back together: ' + whole.length + ' clips')
+         return { cuts: starts.slice(1).map((u) => u / 1e6), undo: 'one step' }
+       } finally {
+         await S.openProjectAt(back)
+         await __t.until(async () => (await __t.snap()).dir === back, 8000, 'the test project again')
+       }`,
+    )
+
+  // Change words said on a voiceover Studio made, cut in two: the second piece shows only its own
+  // words, and new ones are said by its voice there (the stand-in speech), kept with their words.
+  {
+    const dir = (await js(`return (await __t.snap()).dir`)) as string
+    const vo = path.join(dir, 'voiceovers', 'Test Voice - Det här är testet.wav')
+    fs.mkdirSync(path.dirname(vo), { recursive: true })
+    await ffmpeg(['-y', '-f', 'lavfi', '-i', 'sine=frequency=300:duration=6', vo])
+    const said = 'Det här är testet. Nu kommer den andra meningen.'
+    fs.writeFileSync(vo.replace(/\.wav$/, '.script.txt'), said + '\n')
+    fs.writeFileSync(vo.replace(/\.wav$/, '.voice.json'), JSON.stringify({ voiceId: 'fake-voice', name: 'Test Voice', modelId: 'eleven_v4', stability: 0.5, similarity: 0.75, speed: 1, languageCode: 'sv' }))
+    fs.writeFileSync(vo.replace(/\.wav$/, '.words.json'), JSON.stringify({ words: said.split(' ').map((text, i) => ({ text, start: 0.3 + i * 0.6, end: 0.7 + i * 0.6 })) }))
+    await step(
+      'Change words said on a Studio voiceover cut in two: the second piece shows its own words, and new ones are said by its voice there',
+      `const imp = await window.studio.engine.call('media.import', { paths: [${JSON.stringify(vo)}] })
+       await window.studio.engine.call('timeline.insertNewTrack', { mediaId: imp.imported[0], atUs: 0 })
+       const track = await __t.until(async () => (await __t.snap()).project.tracks.find((t) => t.clips.some((c) => c.mediaId === imp.imported[0])), 5000, 'its track')
+       await window.studio.engine.call('timeline.split', { atUs: 2700000, clipIds: [track.clips[0].id] })
+       const ofIt = async () => [...((await __t.snap()).project.tracks.find((t) => t.id === track.id)?.clips ?? [])].sort((x, y) => x.startUs - y.startUs)
+       try {
+         const [first, second] = await ofIt()
+         window.__studioDev.store.setState({ selection: [second.id], focus: 'timeline' })
+         const el = await __t.until(() => __t.clipEl(second.id), 5000, 'the second piece')
+         const r = __t.rect(el)
+         el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 10, clientY: r.top + 10 }))
+         ;(await __t.until(() => __t.qa('.context-menu button').find((b) => b.textContent.includes('Change words said')), 3000, 'Change words said… in the menu')).click()
+         const box = await __t.until(() => __t.q('.pd-words textarea'), 8000, 'its words')
+         const before = box.value
+         if (before !== 'Nu kommer den andra meningen.') throw new Error('the second piece shows ' + JSON.stringify(before))
+         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, 'Nu säger hon något helt nytt.')
+         box.dispatchEvent(new Event('input', { bubbles: true }))
+         ;(await __t.until(() => [...__t.qa('.pd-btn.primary')].find((b) => b.textContent === 'Say it' && !b.disabled), 3000, 'Say it')).click()
+         const now = await __t.until(async () => { const cs = await ofIt(); const c = cs.find((c) => c.id === second.id); const m = c && (await __t.snap()).project.media.find((m) => m.id === c.mediaId); return m && / · [0-9a-z]+(-fit)?\\.(mp3|wav)$/.test(m.path) && { cs, m } }, 30000, 'the piece said again')
+         const words = await window.studio.services.captionsKnown((await __t.snap()).dir, [now.m.path])
+         const kept = words[now.m.path]?.words.map((w) => w.text).join(' ')
+         if (kept !== 'Nu säger hon något helt nytt.') throw new Error('its words: ' + JSON.stringify(kept))
+         if (now.cs.find((c) => c.id === first.id).mediaId !== first.mediaId) throw new Error('the first piece changed too')
+         return { before, after: kept, file: now.m.path.split(/[\\\\/]/).pop() }
+       } finally {
+         await window.studio.engine.call('timeline.delete', { clipIds: (await ofIt()).map((c) => c.id) })
+       }`,
+    )
+  }
+
   // Change voice (right-click on sound clips): a Swedish voiceover cut into pieces goes to the
   // voice changer as one stretch and every piece keeps its place in the new file; a Norwegian
   // one (a language the voice changer doesn't know) is said again in the new voice instead. On a

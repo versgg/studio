@@ -33,6 +33,7 @@ import { ElevenLabs } from './elevenlabs'
 import { getSecret } from './secrets'
 import { budgets, translateItems } from './translate-read'
 import { knownVoice } from './voice-read'
+import { writtenWords } from './voiceover-words'
 import * as stems from './stems'
 import { MAX_SECONDS, voiceAndBed } from '../shared/stems'
 import type { TrSound } from '../shared/api'
@@ -706,6 +707,12 @@ export function knownWords(project: string, paths: string[]): Record<string, { l
         }
       } catch {}
     }
+  // A voiceover piece Studio said again (Change words said) keeps its words beside it.
+  for (const p of paths) {
+    if (files.has(key(p))) continue
+    const w = writtenWords(p)
+    if (w) files.set(key(p), w)
+  }
   return Object.fromEntries(paths.filter((p) => files.has(key(p))).map((p) => [p, files.get(key(p))!]))
 }
 

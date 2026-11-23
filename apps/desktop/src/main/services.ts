@@ -12,6 +12,8 @@ import { aboutVoices, beginPackage, directorUrl, discardPackage, finishPackage, 
 import { clearSecret, dropRetiredSecrets, getSecret, hasSecret, setSecret, type SecretName } from './secrets'
 import { stageText, transcribe } from './transcript'
 import { fillHoles } from '../shared/caption-holes'
+import { cutsOf, parseScores } from '../shared/shots'
+import { respeakVoiceover, voiceoverWords } from './voiceover-words'
 import { ElevenError, ElevenLabs, type Voice } from './elevenlabs'
 import { elevenPermissionName } from '../shared/eleven-permissions'
 import { ffmpeg } from './ffmpeg'
@@ -207,6 +209,31 @@ export function registerServices() {
   ipcMain.handle('translate:respeak', async (_e, project: string, edits: Record<string, string>) => {
     try {
       return await translate.respeak(project, edits)
+    } catch (e) {
+      return failure(e)
+    }
+  })
+  // Split where the shots change: the cuts in the stretch of a file a clip plays (shared/shots.ts),
+  // in seconds into the file, from FFmpeg's scene score at 160 px (a 104 s clip takes ~0.5 s).
+  ipcMain.handle('media:shotCuts', async (_e, o: { path: string; inS: number; durS: number }) => {
+    try {
+      const out = await ffmpeg(['-ss', o.inS.toFixed(3), '-t', o.durS.toFixed(3), '-an', '-sn', '-i', o.path, '-vf', "scale=160:-2:flags=fast_bilinear,select='gte(scene,0)',metadata=print:file=-", '-f', 'null', '-'], { timeoutMs: 10 * 60_000 })
+      return { cuts: cutsOf(parseScores(out.toString())).map((t) => o.inS + t) }
+    } catch (e) {
+      return failure(e)
+    }
+  })
+  // Change words said for a Studio voiceover: what it says, and new words said by its voice (voiceover-words.ts).
+  ipcMain.handle('voiceover:words', async (_e, project: string, file: string) => {
+    try {
+      return await voiceoverWords(project, file)
+    } catch (e) {
+      return failure(e)
+    }
+  })
+  ipcMain.handle('voiceover:respeak', async (_e, o: { file: string; text: string; room?: number }) => {
+    try {
+      return await respeakVoiceover(o)
     } catch (e) {
       return failure(e)
     }
