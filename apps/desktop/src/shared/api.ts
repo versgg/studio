@@ -6,6 +6,7 @@ import type { StemsJob } from './stems'
 import type { TrItem, TrJob, TrLine, TrStems, TrText, TrVoice, TrVoiceChoice } from './translate'
 import type { CcDraft, CcProject } from './capcut'
 import type { VcRun } from './voice-change'
+import type { UpdateState } from './updates'
 export type { Stem, StemsJob } from './stems'
 
 /** A link looked up for Media › Download (main/download.ts `Probe`). */
@@ -384,6 +385,8 @@ export interface StudioApi {
   files: {
     /** A PNG into a project's text/, masks/ or stickers/ folder. */
     writeAsset(path: string, data: Uint8Array): Promise<{ out: string } | ServiceError>
+    /** Of these files, the ones that aren't there. */
+    missing(paths: string[]): Promise<string[]>
     exists(path: string): Promise<boolean>
     /** A draft kept in a project (`<project>/drafts/<name>.json`): what the user typed or picked that isn't in the project yet. Null when there's none. */
     readDraft<T = unknown>(project: string, name: string): Promise<T | null>
@@ -436,6 +439,13 @@ export interface StudioApi {
     onMaximized(cb: (maximized: boolean) => void): () => void
   }
   app: {
+    /** Update from GitHub (main/updates.ts): what's new on main, and bringing it in, building and restarting. */
+    updates: {
+      state(): Promise<UpdateState>
+      check(): Promise<UpdateState>
+      apply(): Promise<void>
+      onState(cb: (s: UpdateState) => void): () => void
+    }
     paths(): Promise<AppPaths>
     /** The app zoom (Ctrl/Cmd+Shift + and −): the window's size factor now. */
     getZoom(): Promise<number>

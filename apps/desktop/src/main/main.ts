@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url'
 import { EngineSupervisor } from './engine'
 import { registerProjects } from './projects'
 import { registerServices } from './services'
+import { registerUpdates } from './updates'
 import { capcutRoot } from './capcut'
 import { runChromeCheck, runUiCheck } from './ui-check'
 import { MIN_WINDOW } from '../shared/window'
@@ -289,6 +290,7 @@ ipcMain.on('shell:openExternal', (_e, url: string) => {
 ipcMain.handle('fs:existing', (_e, paths: unknown) => (Array.isArray(paths) ? paths.slice(0, 64).map((p) => typeof p === 'string' && fs.existsSync(p)) : []))
 
 registerServices()
+registerUpdates(testRun)
 registerProjects(projectsDir)
 
 // The command that connects Claude Code to this computer's studio-mcp (next to the engine).

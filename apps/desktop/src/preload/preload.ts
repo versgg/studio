@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { DownloadJob, EngineProcess, EngineStatus, StemsJob, StudioApi, VmakeJob } from '../shared/api'
 import type { DubJob } from '../shared/dub'
 import type { TrJob } from '../shared/translate'
+import type { UpdateState } from '../shared/updates'
 import { EngineClient } from './engine-client'
 import { Player } from './player'
 
@@ -162,6 +163,7 @@ const api: StudioApi = {
   files: {
     writeAsset: (path, data) => ipcRenderer.invoke('file:writeAsset', path, data),
     exists: (path) => ipcRenderer.invoke('file:exists', path),
+    missing: (paths) => ipcRenderer.invoke('file:missing', paths),
     readDraft: (project, name) => ipcRenderer.invoke('draft:read', project, name),
     writeDraft: (project, name, value) => ipcRenderer.invoke('draft:write', project, name, value),
     importSticker: (src, dir) => ipcRenderer.invoke('file:importSticker', src, dir),
@@ -202,6 +204,16 @@ const api: StudioApi = {
     },
   },
   app: {
+    updates: {
+      state: () => ipcRenderer.invoke('updates:state'),
+      check: () => ipcRenderer.invoke('updates:check'),
+      apply: () => ipcRenderer.invoke('updates:apply'),
+      onState(cb) {
+        const listener = (_e: unknown, s: UpdateState) => cb(s)
+        ipcRenderer.on('updates:state', listener)
+        return () => ipcRenderer.removeListener('updates:state', listener)
+      },
+    },
     paths: () => ipcRenderer.invoke('app:paths'),
     getZoom: () => ipcRenderer.invoke('app:getZoom'),
     setZoom: (factor) => ipcRenderer.invoke('app:setZoom', factor),

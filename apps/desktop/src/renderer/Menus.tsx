@@ -3,6 +3,7 @@
 // that aren't built yet say so.
 
 import { zoomApp } from './appZoom'
+import { checkForUpdates } from './UpdateButton'
 import { useEffect, useRef, useState } from 'react'
 import { timelineApi } from './Timeline'
 import {
@@ -149,6 +150,7 @@ function menus(): Record<string, [string, Entry[]]> {
         { id: 'mcpHelp', label: 'Connect an agent (MCP)', run: () => setState({ dialog: 'mcp' }) },
         'sep',
         { id: 'whatsNew', label: 'What’s new', run: () => setState({ dialog: 'whatsNew' }) },
+        { id: 'updates', label: 'Check for updates', run: () => void checkForUpdates() },
         { id: 'report', label: 'Report a problem…', run: () => setState({ dialog: 'report' }) },
         { id: 'about', label: 'About', run: () => setState({ dialog: 'about' }) },
       ],

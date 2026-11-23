@@ -20,7 +20,7 @@ export function mergePath(shell: string, given: string, home: string): string {
 /** The PATH the user's login shell sets up (zsh by default), or '' if it can't be read quickly. */
 export function loginShellPath(): string {
   try {
-    const out = execFileSync(process.env.SHELL || '/bin/zsh', ['-ilc', 'printf "__STUDIO_PATH__%s__STUDIO_PATH__" "$PATH"'], {
+    const out = execFileSync(process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash'), ['-ilc', 'printf "__STUDIO_PATH__%s__STUDIO_PATH__" "$PATH"'], {
       encoding: 'utf8',
       timeout: 3000,
       stdio: ['ignore', 'pipe', 'ignore'],

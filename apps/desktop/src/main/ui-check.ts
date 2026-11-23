@@ -4831,7 +4831,11 @@ export async function runUiCheck(win: BrowserWindow, out: string, clips: string[
        await __t.until(async () => (await __t.snap()).dir === back, 8000, 'the test project again')
        return { what, swedish: 'voice changer, one stretch', pieces: pieces.map((c) => [c.startUs / 1e6, c.inUs / 1e6, c.durationUs / 1e6]), norwegian: toast2 }`,
     )
-    if (JSON.stringify(changed) !== JSON.stringify(['erik-1'])) console.log(`[ui-check] FAIL Change voice: the voice changer was asked ${JSON.stringify(changed)}, not once for erik-1`)
+    // Only when the steps that change voices ran (STUDIO_UI_ONLY may leave them out).
+    const ranChange = !only || only.test('Change voice: picking a voice changes the pieces, and a Norwegian clip is said again')
+    if (!ranChange) {
+      // not run
+    } else if (JSON.stringify(changed) !== JSON.stringify(['erik-1'])) console.log(`[ui-check] FAIL Change voice: the voice changer was asked ${JSON.stringify(changed)}, not once for erik-1`)
     else console.log('[ui-check] ok   Change voice: the voice changer was asked once, for the Swedish stretch only')
     delete process.env.STUDIO_ELEVEN_URL
     stand.closeAllConnections()
@@ -5163,6 +5167,43 @@ export async function runUiCheck(win: BrowserWindow, out: string, clips: string[
       console.log(`[ui-check] FAIL ${tiny}: ${(e as Error).message}`)
     } finally {
       win.setSize(was[0], was[1])
+    }
+  }
+
+  // The title bar's Update button on its stand-in (STUDIO_UPDATE_FAKE, set by scripts/ui-check.mjs:
+  // nothing is fetched from GitHub, built or restarted): "Update ready" with what's new, the steps
+  // shown as they run, gone once it's done; Help › Check for updates then says it's up to date.
+  const upd = 'Update button: shows when GitHub has changes, lists them, shows each step, and Help › Check for updates says it’s up to date after'
+  if (process.env.STUDIO_UPDATE_FAKE === '1' && (!only || only.test(upd))) {
+    try {
+      const listed = await js(`__t.key('Escape')
+        const b = await __t.until(() => __t.q('.update-button.state-available'), 8000, 'the Update ready button')
+        if (!/Update ready/.test(b.textContent)) throw new Error('it says ' + b.textContent)
+        const r = __t.rect(b)
+        const bar = __t.rect(__t.q('.titlebar'))
+        if (r.top < bar.top || r.bottom > bar.bottom) throw new Error('it isn’t in the title bar')
+        b.click()
+        const pop = await __t.until(() => __t.q('.update-pop'), 3000, 'its list')
+        const changes = [...pop.querySelectorAll('.update-list li')].map((li) => li.textContent)
+        if (changes.length !== 2) throw new Error('it lists ' + JSON.stringify(changes))
+        if (!pop.querySelector('.update-go')) throw new Error('no Update and restart')
+        return { label: b.textContent, changes }`)
+      await shot('30-update-button')
+      const ran = await js(`__t.q('.update-go').click()
+        const seen = new Set()
+        await __t.until(() => { const b = __t.q('.update-button'); if (b) { const m = /Updating · (\\d) of (\\d)/.exec(b.textContent); if (m) seen.add(m[1] + '/' + m[2]); } return seen.size >= 2 && __t.q('.update-steps li.now') }, 5000, 'the steps as they run')
+        await __t.until(() => !__t.q('.update-button'), 5000, 'the button gone once it’s done')
+        const menu = (name) => [...__t.qa('.menu-button')].find((b) => b.textContent === name)
+        const item = (label) => [...__t.qa('.menu-pop button')].find((b) => b.textContent.includes(label))
+        menu('Help').click(); await __t.sleep(50)
+        item('Check for updates').click()
+        const toast = await __t.until(() => __t.qa('.toast').map((t) => t.textContent).find((t) => /up to date/.test(t)), 4000, 'the up-to-date toast')
+        return { steps: [...seen], toast }`)
+      results.push({ step: upd, ok: true, detail: { ...listed, ...ran } })
+      console.log(`[ui-check] ok   ${upd} ${JSON.stringify({ ...listed, ...ran })}`)
+    } catch (e) {
+      results.push({ step: upd, ok: false, detail: (e as Error).message })
+      console.log(`[ui-check] FAIL ${upd}: ${(e as Error).message}`)
     }
   }
 

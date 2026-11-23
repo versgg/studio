@@ -1,4 +1,5 @@
 import { Mark } from '@studio/ui/Mark'
+import { UpdateButton } from './UpdateButton'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { EngineStatus } from '../shared/api'
 import { AudioPage } from './AudioPage'
@@ -308,6 +309,7 @@ export function App() {
             Exporting {Math.round(progress * 100)} %
           </button>
         )}
+        <UpdateButton />
         <div className="layouts" role="group" aria-label="Layout">
           {(['ads', 'standard'] as Layout[]).map((l) => (
             <button key={l} type="button" className={`layout-button${page === 'edit' && layout === l ? ' on' : ''}`} aria-label={`${LAYOUTS[l].name} layout`} title={`${LAYOUTS[l].name} layout  ${LAYOUTS[l].keys}`} aria-pressed={page === 'edit' && layout === l} onClick={() => setLayout(l)}>
