@@ -16,7 +16,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { log } from './log'
 import { loginShellPath } from './shell-path'
-import { stepsFor, type UpdateState, type UpdateStep } from '../shared/updates'
+import { STEP_NAMES, stepsFor, type UpdateState, type UpdateStep } from '../shared/updates'
 
 const root = path.resolve(app.getAppPath(), '../..')
 const desktop = app.getAppPath()
@@ -46,7 +46,8 @@ function toolEnv(): NodeJS.ProcessEnv {
   pathList = [pathList, path.join(home, '.cargo', 'bin'), path.join(home, '.local', 'bin'), '/usr/local/bin', '/opt/homebrew/bin'].join(path.delimiter)
   const deps = path.join(home, '.local', 'share', 'studio', 'build-deps')
   const pkg = fs.existsSync(deps) ? fs.readdirSync(deps).map((d) => path.join(deps, d, 'pkgconfig')).filter((d) => fs.existsSync(d)) : []
-  env = { ...process.env, PATH: pathList, ...(pkg.length ? { PKG_CONFIG_PATH: [...pkg, process.env.PKG_CONFIG_PATH].filter(Boolean).join(path.delimiter) } : {}) }
+  // NO_COLOR: what a tool prints is shown as text in the Update list, without terminal colours.
+  env = { ...process.env, PATH: pathList, NO_COLOR: '1', FORCE_COLOR: '0', ...(pkg.length ? { PKG_CONFIG_PATH: [...pkg, process.env.PKG_CONFIG_PATH].filter(Boolean).join(path.delimiter) } : {}) }
   delete env.ELECTRON_RUN_AS_NODE
   return env
 }
@@ -67,7 +68,8 @@ function run(cmd: string, args: string[], o: { cwd?: string; timeoutMs?: number;
     child.on('close', (code) => {
       if (timer) clearTimeout(timer)
       if (code === 0) resolve(out)
-      else reject(Object.assign(new Error(`${path.basename(cmd)} ${args[0] ?? ''} stopped (${code ?? 'killed'})`), { detail: out.trim().split(/\r?\n/).slice(-15).join('\n') }))
+      // eslint-disable-next-line no-control-regex
+      else reject(Object.assign(new Error(`${path.basename(cmd)} ${args[0] ?? ''} stopped (${code ?? 'killed'})`), { detail: out.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').trim().split(/\r?\n/).slice(-15).join('\n') }))
     })
   })
 }
@@ -162,19 +164,24 @@ export async function apply(): Promise<void> {
     for (const step of steps) {
       set({ step })
       log('update-step', { step })
-      if (step === 'pull') {
-        // A lock file the last build wrote again would stop the merge: back as committed first.
-        await git(['checkout', '--', ...LOCKS]).catch(() => {})
-        await git(['merge', '--ff-only', 'origin/main'])
-      }
-      else if (step === 'deps') await run('npm', ['install', '--no-audit', '--no-fund'], { timeoutMs: 15 * 60_000 })
-      else if (step === 'native') await run(node.cmd, ['scripts/build-native.mjs'], { timeoutMs: 40 * 60_000, extraEnv: node.extraEnv })
-      else if (step === 'app') await run(node.cmd, ['scripts/build.mjs'], { cwd: desktop, timeoutMs: 15 * 60_000, extraEnv: node.extraEnv })
-      else if (step === 'restart') {
-        log('update', { from, to: (await git(['rev-parse', 'HEAD'])).trim(), steps })
-        fs.rmSync(backup, { recursive: true, force: true })
-        app.relaunch()
-        app.exit(0)
+      try {
+        if (step === 'pull') {
+          // A lock file the last build wrote again would stop the merge: back as committed first.
+          await git(['checkout', '--', ...LOCKS]).catch(() => {})
+          await git(['merge', '--ff-only', 'origin/main'])
+        } else if (step === 'deps') await run('npm', ['install', '--no-audit', '--no-fund'], { timeoutMs: 15 * 60_000 })
+        else if (step === 'native') await run(node.cmd, ['scripts/build-native.mjs'], { timeoutMs: 40 * 60_000, extraEnv: node.extraEnv })
+        else if (step === 'app') await run(node.cmd, ['scripts/build.mjs'], { cwd: desktop, timeoutMs: 15 * 60_000, extraEnv: node.extraEnv })
+        else if (step === 'restart') {
+          log('update', { from: from.slice(0, 7), to: (await git(['rev-parse', 'HEAD'])).trim().slice(0, 7), steps })
+          fs.rmSync(backup, { recursive: true, force: true })
+          app.relaunch()
+          app.exit(0)
+        }
+      } catch (e) {
+        // Said as the step it was, with what the tool printed under it.
+        const was = e as Error & { detail?: string }
+        throw Object.assign(new Error(`${STEP_NAMES[step]} didn’t finish.`), { detail: [was.message, was.detail].filter(Boolean).join('\n') })
       }
     }
   } catch (e) {
@@ -190,6 +197,7 @@ export async function apply(): Promise<void> {
           putBack(path.join(backup, 'engine', path.basename(f)), f)
         } catch {}
       }
+      fs.rmSync(backup, { recursive: true, force: true })
     }
     set({ state: 'failed', error: (e as Error).message, detail })
   }
