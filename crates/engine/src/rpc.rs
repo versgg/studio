@@ -1375,9 +1375,23 @@ pub fn dispatch(engine: &Engine, method: &str, params: Value) -> Result<Value, R
             engine.edit("Trim clip", |p| p.trim(&clip, in_us, dur, start))
         }
         "timeline.split" => {
-            let at = us(&params, "atUs").ok_or_else(|| RpcError::invalid_params("missing \"atUs\""))?;
             let mut ids = strings(&params, "clipIds");
             ids.extend(params.get("clipId").and_then(Value::as_str).map(str::to_string));
+            // Several times at once (Split where the shots change): one undo step, the latest first,
+            // so each split leaves the clip's own id on the part before it.
+            if let Some(times) = params.get("times").and_then(Value::as_array) {
+                let mut ts: Vec<Us> = times.iter().filter_map(Value::as_i64).collect();
+                ts.sort_unstable_by(|a, b| b.cmp(a));
+                ts.dedup();
+                let label = params.get("label").and_then(Value::as_str).unwrap_or("Split").to_string();
+                return engine.edit(&label, |p| {
+                    for t in &ts {
+                        p.split(*t, &ids)?;
+                    }
+                    Ok(())
+                });
+            }
+            let at = us(&params, "atUs").ok_or_else(|| RpcError::invalid_params("missing \"atUs\""))?;
             engine.edit("Split", |p| p.split(at, &ids))
         }
         "timeline.delete" => {
