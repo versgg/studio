@@ -428,6 +428,7 @@ async function drawLine(look: TextLook, text: string, centerY: number, cv: Canva
   // Named by what it shows, so a line whose look and drawing part ways is found (`heal`).
   const sig = captionSig({ ...look, content: text }, cv.width, cv.height, centerY)
   const png = await savePng(fileIn(cv.dir, 'text', `cap-${sig}-${Date.now().toString(36)}${(++drawCount).toString(36)}.png`), d.png)
+  onDisk.add(png)
   const made = { png, boxW: d.boxW, boxH: d.boxH }
   drawings.set(key, made)
   return made
@@ -539,22 +540,33 @@ async function streamRun(scope: ProjectScope, cv: Canvas, info: CaptionInfo, cue
  * All lines whose drawings had been stopped by the next change, and nothing drew them after:
  * a project's lines all said pink in the Inspector while the player showed them white
  * (2026-11-19). Lines drawn before drawings were named by their look are drawn once; lines
- * with no drawing (set over MCP) get one. Rows still drawing and lines being changed in the
+ * with no drawing (set over MCP) get one, and so do lines whose drawing's file isn't there
+ * (a project copied to another computer, a write that failed): the engine leaves a caption out
+ * of the preview and the export when its file is missing, so it only showed while selected,
+ * drawn live (on a Mac, 2026-11-24). Rows still drawing and lines being changed in the
  * Inspector are left until they're done.
  */
 let healTimer = 0
 let healing = false
 let healSeen = ''
 const healTries = new Map<string, number>()
+/** Drawings known to be on disk (checked, or written this session): not asked about again. */
+const onDisk = new Set<string>()
 function healSoon() {
   window.clearTimeout(healTimer)
   healTimer = window.setTimeout(() => void heal(), 400)
 }
+let healDir = ''
 subscribeStore(() => {
   const s = getState().snap
   const k = s ? `${s.dir}#${s.revision}` : ''
   if (k === healSeen) return
   healSeen = k
+  // Another project (or the same one opened again): its files are asked about afresh.
+  if ((s?.dir ?? '') !== healDir) {
+    healDir = s?.dir ?? ''
+    onDisk.clear()
+  }
   healSoon()
 })
 
@@ -564,22 +576,38 @@ async function heal() {
   const scope = projectScope(snap.dir)
   const cv = canvasOf(snap)
   const todo: { clip: Clip; centerY: number; sig: string; why: string }[] = []
+  const toCheck: { clip: Clip; centerY: number; sig: string }[] = []
+  const add = (x: { clip: Clip; centerY: number; sig: string }, why: string) => {
+    // Never over and over: a line whose new drawing still doesn't match is left after two tries.
+    const tried = healTries.get(x.clip.id + x.sig + why) ?? 0
+    if (tried >= 2) return
+    healTries.set(x.clip.id + x.sig + why, tried + 1)
+    todo.push({ ...x, why })
+  }
   for (const info of captionTracks(snap)) {
     if (drawingRows.get(keyIn(scope.dir, info.track.id))) continue
     for (const clip of info.lines) {
       const t = clip.text
-      // Drawn elsewhere (Text in the Inspector before drawings were named, a CapCut import): as it is.
-      if (!t?.content?.trim() || (t.png && !/[\\/]cap-[^\\/]*\.png$/.test(t.png)) || beingEdited(clip.id)) continue
+      if (!t?.content?.trim() || beingEdited(clip.id)) continue
       // The row's height, as every drawing of its lines is made (drawLines, streamLines).
       const centerY = info.centerY
       const sig = captionSig(t as TextLook, cv.width, cv.height, centerY)
-      if (sigOfPng(t.png) === sig) continue
-      // Never over and over: a line whose new drawing still doesn't match is left after two tries.
-      const tried = healTries.get(clip.id + sig) ?? 0
-      if (tried >= 2) continue
-      healTries.set(clip.id + sig, tried + 1)
-      todo.push({ clip, centerY, sig, why: !t.png ? 'none' : sigOfPng(t.png) ? 'other look' : 'old name' })
+      const named = !!t.png && /[\\/]cap-[^\\/]*\.png$/.test(t.png)
+      if (!t.png) add({ clip, centerY, sig }, 'none')
+      // Drawn here by its look's name: drawn again when the look has changed.
+      else if (named && sigOfPng(t.png) !== sig) add({ clip, centerY, sig }, sigOfPng(t.png) ? 'other look' : 'old name')
+      // Drawn as it should be (or elsewhere, a CapCut import): only if its file is gone.
+      else if (!onDisk.has(t.png)) toCheck.push({ clip, centerY, sig })
     }
+  }
+  if (toCheck.length) {
+    const gone = new Set(await window.studio.files.missing(toCheck.map((x) => x.clip.text!.png!)).catch(() => [] as string[]))
+    for (const x of toCheck) {
+      if (gone.has(x.clip.text!.png!)) add(x, 'missing file')
+      else onDisk.add(x.clip.text!.png!)
+    }
+    // A drawing kept from earlier that names a file that's gone isn't handed out again.
+    if (gone.size) for (const [k, d] of drawings) if (gone.has(d.png)) drawings.delete(k)
   }
   if (!todo.length) return
   // Kept in Studio's log (numbers and reasons only, never the words): when a caption shows another
@@ -591,7 +619,8 @@ async function heal() {
   try {
     const drawings: { clipId: string; png: string; boxW: number; boxH: number }[] = []
     await inTurn(3, todo, async ({ clip, centerY }) => {
-      const { content, ...look } = clip.text as TextLook
+      // Its look alone (not the file it had), so a drawing kept from before that's gone isn't handed back.
+      const { content, png: _p, boxW: _w, boxH: _h, words: _ws, own: _o, ...look } = clip.text as TextLook & { words?: unknown }
       drawings.push({ clipId: clip.id, ...(await drawLine(look as TextLook, content, centerY, cv)) })
     })
     if (scope.live()) await scope.engine('captions.draw', { drawings, quiet: true })

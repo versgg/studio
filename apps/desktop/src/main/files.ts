@@ -288,6 +288,8 @@ export function registerFiles() {
       return fail(e)
     }
   })
+  // Of these files, the ones that aren't there (a caption's drawing gone: captions.ts `heal`).
+  ipcMain.handle('file:missing', (_e, files: unknown) => (Array.isArray(files) ? files.slice(0, 5000).filter((f) => typeof f === 'string' && !fs.existsSync(clean(f) || '\0')) : []))
   ipcMain.handle('file:exists', (_e, file: string) => {
     const f = clean(file)
     return !!f && fs.existsSync(f)

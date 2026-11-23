@@ -5107,6 +5107,50 @@ export async function runUiCheck(win: BrowserWindow, out: string, clips: string[
      return { lines: n, afterUndo: 'every drawing its look', fifth: q('#3B57F0') }`,
   )
 
+  // The engine leaves a caption out of the preview and the export when its drawing's file isn't
+  // there; a selected one is drawn live, so it showed only while clicked (a project on a Mac,
+  // 2026-11-24). Lines pointing at files that aren't there (a folder that's gone, as on another
+  // computer, and a name of another kind, as CapCut's) are drawn again on their own, with no
+  // undo step, and their new drawings are there and show their look.
+  await step(
+    'Captions: lines whose drawings’ files aren’t there are drawn again by themselves, so they show in the preview and the export',
+    `const style = { font: 'Metropolis', size: 60, weight: 600, color: '#E8C050', align: 'center', lineHeight: 1.2, letterSpacing: 0, case: 'none', stroke: null, background: null, shadow: null, preset: 'Clean · xx · 72' }
+     const n = 6
+     const r = await window.studio.engine.call('captions.set', { lines: Array.from({ length: n }, (_, i) => ({ startUs: i * 500000, endUs: (i + 1) * 500000, text: 'Shown line ' + (i + 1) })), style })
+     const lines = async () => { const t = (await __t.snap()).project.tracks.find((x) => x.id === r.trackId); return [...(t?.clips ?? [])].sort((a, b) => a.startUs - b.startUs) }
+     const drawn = await __t.until(async () => { const l = await lines(); return l.length === n && l.every((c) => /cap-[0-9a-z]{14}-/.test(c.text.png ?? '')) && !(await window.studio.files.missing(l.map((c) => c.text.png))).length && l }, 20000, 'the lines drawn')
+     const folderOf = (p) => p.slice(0, Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\\\')) + 1)
+     const lost = drawn.map((c, i) => i === 0 ? folderOf(c.text.png) + 'elsewhere/caption-0001.png' : folderOf(c.text.png) + 'elsewhere/cap-' + /cap-([0-9a-z]{14})-/.exec(c.text.png)[1] + '-from-another-computer-' + i + '.png')
+     const undoBefore = (await window.studio.engine.call('history.list', {}))?.steps?.length ?? null
+     await window.studio.engine.call('captions.draw', { drawings: drawn.map((c, i) => ({ clipId: c.id, png: lost[i], boxW: c.text.boxW, boxH: c.text.boxH })), quiet: true })
+     const fixed = await __t.until(async () => { const l = await lines(); if (l.length !== n || l.some((c) => !c.text.png || lost.includes(c.text.png))) return false; return !(await window.studio.files.missing(l.map((c) => c.text.png))).length && l }, 15000, 'every line pointing at a drawing that’s there')
+     // Each new drawing shows the line's yellow (its letters, the colour seen most).
+     const colourOf = async (png) => {
+       const img = await createImageBitmap(await (await fetch('studio-file://cache/' + encodeURIComponent(png))).blob())
+       const c = document.createElement('canvas')
+       c.width = img.width
+       c.height = img.height
+       const g = c.getContext('2d')
+       g.drawImage(img, 0, 0)
+       const d = g.getImageData(0, 0, c.width, c.height).data
+       const count = new Map()
+       for (let i = 0; i < d.length; i += 4) {
+         if (d[i + 3] < 250) continue
+         const k = '#' + [d[i], d[i + 1], d[i + 2]].map((v) => (v >> 4).toString(16)).join('').toUpperCase()
+         count.set(k, (count.get(k) ?? 0) + 1)
+       }
+       return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'none'
+     }
+     for (const c of fixed) {
+       const shows = await colourOf(c.text.png)
+       if (shows !== '#EC5') throw new Error(c.text.content + '’s new drawing shows ' + shows)
+     }
+     const undoAfter = (await window.studio.engine.call('history.list', {}))?.steps?.length ?? null
+     if (undoBefore !== undoAfter) throw new Error('drawing them again made an undo step: ' + undoBefore + ' → ' + undoAfter)
+     await window.studio.engine.call('captions.set', { trackId: r.trackId, lines: [], style: {} })
+     return { lines: n, redrawn: fixed.length, names: fixed.slice(0, 2).map((c) => c.text.png.split(/[\\\\/]/).pop()) }`,
+  )
+
   // A file moved and renamed (by hand, or by another tool) is found again by its content once
   // the folder it's in now is added; its clip keeps playing it. A copy of the same file added
   // earlier (the first test clip) isn't taken instead.
