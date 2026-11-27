@@ -1272,17 +1272,12 @@ const ClipBox = memo(function ClipBox({ clip, row, left, width, px, snap, timeAt
       )}
       {showSpec && (
         <div className={`ap-spec${tool === 'spectral' ? ' painting' : ''}`} onPointerDown={(e) => tool === 'spectral' && spectralDown(e, clip, timeAt)}>
-          {spec && media && (
-            <img
-              src={spec}
-              alt={`Spectrogram of ${label}, 0 to 8 kHz`}
-              style={{ left: `${(-clip.inUs / clip.durationUs) * 100}%`, width: `${(media.durationUs / clip.durationUs) * 100}%` }}
-            />
-          )}
+          {spec && media && <SpecPicture clip={clip} media={media} src={spec} label={label} />}
           {(clip.spectral ?? []).map((b, i) => {
-            const sp = clip.speed ?? 1
-            const l = ((b.startUs - clip.inUs) / sp / clip.durationUs) * 100
-            const w = ((b.endUs - b.startUs) / sp / clip.durationUs) * 100
+            const { toTimeline } = clipTimeMap(clip)
+            const [t0, t1] = [toTimeline(b.startUs), toTimeline(b.endUs)].sort((x, y) => x - y)
+            const l = ((t0 - clip.startUs) / clip.durationUs) * 100
+            const w = ((t1 - t0) / clip.durationUs) * 100
             return (
               <span
                 key={i}
@@ -1300,6 +1295,24 @@ const ClipBox = memo(function ClipBox({ clip, row, left, width, px, snap, timeAt
     </div>
   )
 })
+
+/**
+ * A clip's spectrogram: the picture is the whole file (each column its own stretch of it, from
+ * the engine's `spectrogram_grid`), placed through the clip's in-point, speed and direction as
+ * the wave is. It used to be laid out at speed 1, so on a sped-up or slowed clip it ran ahead of
+ * or behind the wave more and more.
+ */
+function SpecPicture({ clip, media, src, label }: { clip: SoundClip; media: Media; src: string; label: string }) {
+  const { toTimeline } = clipTimeMap(clip)
+  const [t0, t1] = [toTimeline(0), toTimeline(media.durationUs)].sort((a, b) => a - b)
+  return (
+    <img
+      src={src}
+      alt={`Spectrogram of ${label}, 0 to 8 kHz`}
+      style={{ left: `${((t0 - clip.startUs) / clip.durationUs) * 100}%`, width: `${((t1 - t0) / clip.durationUs) * 100}%`, transform: clip.reverse ? 'scaleX(-1)' : undefined }}
+    />
+  )
+}
 
 // Spectral delete: drag a box on a spectrogram (time across, 0–8 kHz up); it's taken out.
 
@@ -1331,10 +1344,11 @@ function spectralDown(e: RPointerEvent<HTMLDivElement>, clip: SoundClip, timeAt:
     ghost.remove()
     const { a, b, c, d } = place(ev.clientX, ev.clientY)
     if (b - a < 3 || d - c < 3) return
-    const sp = clip.speed ?? 1
-    const src = (x: number) => Math.round(Math.max(clip.inUs, Math.min(clip.inUs + clip.durationUs * sp, clip.inUs + (timeAt(x) - clip.startUs) * sp)))
+    const { sp, toSrc } = clipTimeMap(clip)
+    const src = (x: number) => Math.round(Math.max(clip.inUs, Math.min(clip.inUs + clip.durationUs * sp, toSrc(timeAt(x)))))
     const hz = (y: number) => Math.round(Math.max(0, Math.min(SPEC_TOP, SPEC_TOP * (1 - (y - r.top) / r.height))))
-    call('audio.spectralDelete', { clipId: clip.id, startUs: src(a), endUs: src(b), lowHz: hz(d), highHz: hz(c) })
+    const [s0, s1] = [src(a), src(b)].sort((x, y) => x - y)
+    call('audio.spectralDelete', { clipId: clip.id, startUs: s0, endUs: s1, lowHz: hz(d), highHz: hz(c) })
   }
   window.addEventListener('pointermove', move)
   window.addEventListener('pointerup', up)

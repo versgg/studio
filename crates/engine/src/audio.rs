@@ -144,15 +144,58 @@ pub fn write_levels(ff: &Ffmpeg, src: &Path, out: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A spectrogram of the whole file, 0–8 kHz, about 64 px a second.
+/// Samples a second a spectrogram is made from (it shows 0–8 kHz).
+const SPEC_RATE: f64 = 16_000.0;
+
+/// The start of a cached spectrogram's name (then the file's tag).
+const SPECTROGRAM: &str = "spectrogram-3-";
+
+/// Deletes the media's spectrograms other than `kept`: older versions, and ones of a file this
+/// media id used to name.
+fn forget_old_spectrograms(kept: &Path) {
+    let Some(dir) = kept.parent() else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with("spectrogram") && name.ends_with(".png") && e.path() != kept {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/**
+ * A spectrogram's width, the samples each column is made of, and the file's length in samples
+ * (at 16 kHz). FFmpeg's showspectrumpic makes every column from a whole number of samples,
+ * rounded down (`spb` in avf_showspectrum.c), and leaves the rest out: a picture of a file whose
+ * length wasn't a multiple of its width covered up to ~0.4 % less than the file, so, stretched
+ * over the file, it ran later and later than the waveform (0.95 s at the end of 5 minutes). The
+ * sound is now padded or cut to exactly width × column samples (half a column at most), with the
+ * column a multiple of the FFTs FFmpeg adds up for it (⌈c / 512⌉ with 256 rows), so its sums
+ * come out exact: column x is samples [x·c, (x+1)·c).
+ */
+pub fn spectrogram_grid(duration_us: Us) -> (u32, u64, u64) {
+    let n = ((duration_us.max(0) as f64 / 1e6) * SPEC_RATE).round().max(1.0) as u64;
+    // About 64 px a second, 256 to 8192 px.
+    let target = ((n as f64 / SPEC_RATE) * 64.0).round().clamp(256.0, 8192.0);
+    let c0 = ((n as f64 / target).round() as u64).max(n.div_ceil(8192)).max(1);
+    let k = c0.div_ceil(512);
+    let c = c0.div_ceil(k) * k;
+    let w = ((n as f64 / c as f64).round() as u64).clamp(1, 8192) as u32;
+    (w, c, n)
+}
+
+/// A spectrogram of the whole file, 0–8 kHz, about 64 px a second, each column exactly its own
+/// stretch of the file (`spectrogram_grid`).
 pub fn write_spectrogram(ff: &Ffmpeg, src: &Path, out: &Path, duration_us: Us) -> anyhow::Result<()> {
-    let w = ((duration_us as f64 / 1e6) * 64.0).round().clamp(256.0, 8192.0) as u32;
+    let (w, c, _) = spectrogram_grid(duration_us);
+    let total = w as u64 * c;
+    let rate = SPEC_RATE as u32;
     let r = ff
         .cmd_background()
         .args(["-hide_banner", "-loglevel", "error"])
         .arg("-i")
         .arg(src)
-        .args(["-vn", "-lavfi", &format!("aresample=16000,aformat=channel_layouts=mono,showspectrumpic=s={w}x256:legend=0:color=magma:scale=log:fscale=lin:drange=75"), "-frames:v", "1", "-y"])
+        .args(["-vn", "-lavfi", &format!("aresample={rate},aformat=channel_layouts=mono,apad=whole_len={total},atrim=end_sample={total},showspectrumpic=s={w}x256:legend=0:color=magma:scale=log:fscale=lin:drange=75"), "-frames:v", "1", "-y"])
         .arg(out)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -306,9 +349,10 @@ impl Analysis {
     /// `audio.spectrogram` event follows).
     pub fn file(&self, what: &'static str, media_id: &str, src: &Path, cache: &Path, duration_us: Us) -> Value {
         // The spectrogram shows 75 dB below the loudest part (quiet room tone is black, as on the
-        // canvas); "-2" so files cached with the old, brighter range are made again.
+        // canvas); "-3" so files cached with the old, brighter range ("-2" and before) or the
+        // old columns that ran late (`spectrogram_grid`) are made again.
         let tag = source_tag(src);
-        let name = if what == "levels" { format!("levels-{tag}.json") } else { format!("spectrogram-2-{tag}.png") };
+        let name = if what == "levels" { format!("levels-{tag}.json") } else { format!("{SPECTROGRAM}{tag}.png") };
         let out = cache.join(media_id).join(name);
         if out.is_file() {
             return json!({ "mediaId": media_id, "path": out.to_string_lossy() });
@@ -354,6 +398,9 @@ fn worker(ff: Arc<Ffmpeg>, events: Events, queue: Arc<(Mutex<Queue>, Condvar)>, 
                     let _ = std::fs::create_dir_all(dir);
                 }
                 let r = if what == "levels" { write_levels(&ff, &src, &out) } else { write_spectrogram(&ff, &src, &out, duration_us) };
+                if r.is_ok() && what == "spectrogram" {
+                    forget_old_spectrograms(&out);
+                }
                 queue.0.lock().unwrap().pending.retain(|p| p != &out);
                 match r {
                     Ok(()) => events.emit(&format!("audio.{what}"), json!({ "mediaId": media_id, "path": out.to_string_lossy() })),
@@ -449,6 +496,63 @@ mod tests {
             assert_eq!(silences_in_levels(&minute, 0, 60 * SECOND, -40.0, 500_000).len(), 20);
         }
         assert!(t.elapsed().as_millis() < 50, "{:?}", t.elapsed());
+    }
+
+    /// FFmpeg's sums for a picture on `spectrogram_grid` (avf_showspectrum.c, n8.0.1:
+    /// `showspectrumpic_request_frame`): every column is exactly `c` samples, so column x is
+    /// samples [x·c, (x+1)·c), and the picture is the file's length within half a column.
+    #[test]
+    fn a_spectrogram_grid_makes_every_column_the_same_whole_number_of_samples() {
+        for d_ms in (200..=1_800_000u64).step_by(997).chain([1_000, 4_000, 63_700, 128_000, 128_001, 262_144, 300_000, 3_600_000]) {
+            let (w, c, n) = spectrogram_grid(d_ms as i64 * 1000);
+            let win = 512u64; // FFT size: twice the picture's 256 rows
+            let total = w as u64 * c;
+            let k = ((total as f32) / ((win * w as u64) as f32)).ceil() as f64;
+            let spf = (win as f64 * (total as f64 / ((win * w as u64) as f64 * k))) as u64;
+            let spb = (total / (spf * w as u64)) * spf;
+            assert_eq!(spb, c, "{d_ms} ms: FFmpeg makes columns of {spb} samples, not {c}");
+            assert!((256..=8192).contains(&w) || d_ms < 4_000, "{d_ms} ms: {w} px");
+            assert!(w <= 8192, "{d_ms} ms: {w} px");
+            let off = total as i64 - n as i64;
+            assert!(off.unsigned_abs() * 2 <= c, "{d_ms} ms: the picture is {off} samples off the file's length ({c} a column)");
+        }
+    }
+
+    /// A burst every 10 s shows in the column for its own time, at the end of a 5-minute file as
+    /// at the start (it used to be 0.95 s late there: FFmpeg dropped the remainder of each column).
+    #[test]
+    fn a_spectrogram_column_shows_its_own_time_all_the_way_to_the_end() {
+        let Ok(ff) = Ffmpeg::detect() else { return };
+        let dir = std::env::temp_dir().join(format!("studio-spec-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for d in [63.7f64, 300.0] {
+            let src = dir.join(format!("bursts-{d}.m4a"));
+            let ok = ff
+                .cmd()
+                .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", &format!("sine=f=1000:r=48000:d={d}"), "-af", "volume='if(lt(mod(t,10),0.2),1,0)':eval=frame", "-ac", "2", "-c:a", "aac", "-y"])
+                .arg(&src)
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok);
+            let duration_us = (d * 1e6) as i64;
+            let png = dir.join(format!("spec-{d}.png"));
+            write_spectrogram(&ff, &src, &png, duration_us).unwrap();
+            let raw = ff.cmd().args(["-hide_banner", "-loglevel", "error", "-i"]).arg(&png).args(["-f", "rawvideo", "-pix_fmt", "gray", "pipe:1"]).output().unwrap().stdout;
+            let w = raw.len() / 256;
+            assert_eq!(raw.len(), w * 256);
+            // 1 kHz is row 224 of 0–8 kHz drawn top down.
+            let lit: Vec<bool> = (0..w).map(|x| (221..228).any(|y| raw[y * w + x] > 120)).collect();
+            let starts: Vec<usize> = (1..w).filter(|&x| lit[x] && !lit[x - 1]).collect();
+            assert_eq!(starts.len(), ((d - 0.2) / 10.0) as usize, "{d} s: bursts at {starts:?}");
+            let column = d / w as f64;
+            for (i, &x) in starts.iter().enumerate() {
+                let t = 10.0 * (i + 1) as f64;
+                let at = x as f64 * column;
+                assert!((at - t).abs() <= 1.5 * column, "{d} s: the burst at {t} s is drawn at {at:.3} s ({column:.3} s a column)");
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

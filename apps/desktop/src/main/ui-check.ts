@@ -1581,6 +1581,61 @@ export async function runUiCheck(win: BrowserWindow, out: string, clips: string[
      if (heads !== sound) throw new Error(heads + ' rows for ' + sound + ' sound tracks: ' + names.join(' | '))
      return { soundTracks: sound, rows: names }`,
   )
+  // The spectrogram lines up with the wave (the user, 2026-11-28: "It works great in the
+  // beginning then it slowly starts misalign"): the picture is the whole file, placed through
+  // the clip's in-point, speed and direction as the wave is.
+  await step(
+    'Audio page: the spectrogram of a sped-up, trimmed and reversed clip covers the stretch it plays',
+    `;[...__t.qa('.page-switch button')].find((b) => b.textContent === 'Audio').click()
+     await __t.until(() => __t.q('.ap-lanes'), 3000, 'the Audio page')
+     const s0 = await __t.snap()
+     const track = s0.project.tracks.find((t) => t.kind === 'audio' && t.clips.length && (t.role === 'voice' || /voice/i.test(t.name || '')))
+       ?? s0.project.tracks.find((t) => t.kind === 'audio' && t.clips.length)
+     if (!track) throw new Error('no sound clip')
+     const c0 = track.clips[0], m = s0.project.media.find((x) => x.id === c0.mediaId)
+     const I = Math.round(m.durationUs * 0.25)
+     await window.studio.engine.call('timeline.trim', { clipId: c0.id, inUs: I, durationUs: Math.round(m.durationUs * 0.4) })
+     await window.studio.engine.call('clip.set', { clipId: c0.id, speed: 2 })
+     const label = m.name.replace(/\\.[^.]+$/, '')
+     // Its row shows the spectrogram (Both).
+     const head = await __t.until(() => __t.qa('.ap-clip-head').find((h) => h.querySelector('span')?.textContent === label), 3000, 'the clip on the Audio page')
+     head.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+     await __t.sleep(100)
+     ;[...__t.qa('.ap-seg button')].find((b) => b.textContent === 'Both').click()
+     const box = () => {
+       const el = __t.qa('.ap-clip').find((e) => e.querySelector('.ap-clip-head span')?.textContent === label && e.querySelector('.ap-spec img'))
+       if (!el) return null
+       const img = el.querySelector('.ap-spec img')
+       return img.complete && img.naturalWidth ? { spec: __t.rect(el.querySelector('.ap-spec')), img: __t.rect(img), flip: getComputedStyle(img).transform } : null
+     }
+     const measure = async (reverse) => {
+       const c = (await __t.snap()).project.tracks.flatMap((t) => t.clips).find((x) => x.id === c0.id)
+       if (Math.abs((c.speed ?? 1) - 2) > 1e-6 || !!c.reverse !== reverse) throw new Error('clip not set: ' + JSON.stringify({ speed: c.speed, reverse: c.reverse }))
+       await __t.until(box, 20000, 'the spectrogram')
+       await __t.sleep(150)
+       const b = box()
+       const span = c.durationUs * 2
+       const at = (src) => (reverse ? (c.inUs + span - src) / 2 : (src - c.inUs) / 2)
+       const t0 = Math.min(at(0), at(m.durationUs))
+       const want = { left: b.spec.left + (t0 / c.durationUs) * b.spec.width, width: (m.durationUs / 2 / c.durationUs) * b.spec.width }
+       const got = { left: b.img.left, width: b.img.width }
+       const off = Math.max(Math.abs(got.left - want.left), Math.abs(got.width - want.width))
+       if (off > 1.5) throw new Error((reverse ? 'reversed: ' : '2x: ') + 'picture at ' + Math.round(got.left) + '+' + Math.round(got.width) + ' px, the stretch it plays needs ' + Math.round(want.left) + '+' + Math.round(want.width))
+       if (reverse !== (b.flip !== 'none' && b.flip.startsWith('matrix(-1'))) throw new Error('picture ' + (reverse ? 'not ' : '') + 'mirrored: ' + b.flip)
+       return { left: Math.round(got.left - b.spec.left), width: Math.round(got.width), clip: Math.round(b.spec.width) }
+     }
+     let fwd, rev
+     try {
+       fwd = await measure(false)
+       await window.studio.engine.call('clip.set', { clipId: c0.id, reverse: true })
+       rev = await measure(true)
+     } finally {
+       for (let i = 0; i < 3; i++) await window.studio.engine.call('edit.undo')
+     }
+     const back = (await __t.snap()).project.tracks.flatMap((t) => t.clips).find((x) => x.id === c0.id)
+     if ((back.speed ?? 1) !== 1 || back.inUs !== c0.inUs || back.durationUs !== c0.durationUs || back.reverse) throw new Error('not undone: ' + JSON.stringify({ speed: back.speed, inUs: back.inUs, durationUs: back.durationUs, reverse: back.reverse }))
+     return { atTwice: fwd, reversed: rev }`,
+  )
   await step(
     'Audio page: zooming in reaches single samples',
     `;[...__t.qa('.page-switch button')].find((b) => b.textContent === 'Audio').click()
