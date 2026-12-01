@@ -38,3 +38,10 @@
 .dub-error, .dub-error-box { margin: 4px 0 8px; padding: 6px 8px; border-radius: 3px; background: #241a1b; font-size: 12px; line-height: 16px; color: #f08080; }
 .dub-error-box .insp-buttons { margin: 6px 0 0; }
 .dub-error-box .dub-again-with { display: block; margin-top: 6px; color: #c8c8cf; }
+/* Swap words: a name in the clip, and the name the dub uses in its place. */
+.dub-swaps { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 6px; }
+.dub-swap { display: grid; grid-template-columns: minmax(0, 1fr) 12px minmax(0, 1fr) 22px; align-items: center; column-gap: 4px; }
+.dub-swap.head { font-size: 11px; color: #6e6e77; }
+.dub-swap .text-input { box-sizing: border-box; width: 100%; min-width: 0; height: 26px; padding: 0 7px; font-size: 12px; }
+.dub-swap-to { display: grid; place-items: center; color: #6e6e77; }
+.dub-swaps > .dub-btn { align-self: flex-start; margin-top: 2px; }

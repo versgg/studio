@@ -3,6 +3,8 @@
 // The tab starts from the stopped dub's own settings, so whatever differs was changed on purpose.
 // No imports: node --test runs this file as it is (scripts/dub-retry.test.mjs).
 
+import type { WordSwap } from './swap-words'
+
 export type DubSettings = {
   lang: string
   text: boolean
@@ -16,9 +18,13 @@ export type DubSettings = {
   /** Her clone stays in the ElevenLabs account (else it's deleted after each use). */
   keepClone?: boolean
   captions: boolean
+  /** Names said and written in place of others (shared/swap-words.ts), tidied. */
+  swaps?: WordSwap[]
 }
 
 export type DubChange = Partial<DubSettings>
+
+const swapKey = (s?: WordSwap[]) => JSON.stringify((s ?? []).map((p) => [p.from, p.to]))
 
 /** What the tab shows that the stopped dub didn't use (empty when they match). */
 export function settingsChange(job: DubSettings, want: DubSettings): DubChange {
@@ -30,6 +36,7 @@ export function settingsChange(job: DubSettings, want: DubSettings): DubChange {
   if (want.voice !== job.voice || (want.voice === 'voice' && want.voiceId !== job.voiceId)) Object.assign(c, { voice: want.voice, voiceId: want.voiceId, voiceName: want.voiceName })
   if (want.captions !== job.captions) c.captions = want.captions
   if (want.voice === 'clone' && !!want.keepClone !== !!job.keepClone) c.keepClone = !!want.keepClone
+  if (swapKey(want.swaps) !== swapKey(job.swaps)) c.swaps = want.swaps ?? []
   return c
 }
 
@@ -47,6 +54,7 @@ export function describeChange(job: DubSettings, c: DubChange, langName: (code: 
   if (c.voice) out.push(`${who(n)} instead of ${who(job)}`)
   if ('captions' in c) out.push(n.captions ? `${langName(n.lang)} captions` : 'no captions')
   if ('keepClone' in c) out.push(n.keepClone ? 'her clone kept in ElevenLabs' : 'her clone deleted after use')
+  if ('swaps' in c) out.push(n.swaps?.length ? n.swaps.map((p) => `“${p.to}” in place of “${p.from}”`).join(', ') : 'no words swapped')
   return out
 }
 
@@ -56,8 +64,9 @@ const hears = (s: DubSettings) => s.voice !== 'keep' || s.captions
 /**
  * How a stopped dub changes before it runs again: its new settings, and which of its kept files
  * no longer hold (`drop`). The rest is kept: the part, Vmake's clean copy, the stems, what was
- * heard, a translation into the same language. The review comes back (`picks` cleared) only when
- * there's something new to pick: another language, texts now translated, sentences now heard.
+ * heard, a translation into the same language with the same words swapped. The review comes back
+ * (`picks` cleared) only when there's something new to pick: another language, other words to
+ * swap, texts now translated, sentences now heard.
  * Throws, before anything changes, when the new settings can't make a dub.
  */
 export function retryPlan(job: DubSettings & { picks?: unknown }, c: DubChange): { patch: Record<string, unknown>; drop: string[] } {
@@ -68,9 +77,12 @@ export function retryPlan(job: DubSettings & { picks?: unknown }, c: DubChange):
   const lang = n.lang !== job.lang
   const textMode = n.text !== job.text || !!n.removeText !== !!job.removeText
   const voice = n.voice !== job.voice || (n.voice === 'voice' && n.voiceId !== job.voiceId)
-  const repick = !!job.picks && (lang || (translates(n) && !translates(job)) || (hears(n) && !hears(job)))
+  // Other words to swap: Claude translates again, told the new pairs (the kept answers hold the old ones).
+  const words = swapKey(n.swaps) !== swapKey(job.swaps)
+  const repick = !!job.picks && (lang || words || (translates(n) && !translates(job)) || (hears(n) && !hears(job)))
   const drop = new Set<string>()
-  if (lang) drop.add('texts.json')
+  if (lang || words) drop.add('texts.json')
+  if (words) drop.add(`speech-${n.lang}.json`)
   if (lang || voice || repick) drop.add('voice.json')
   if (textMode || repick) ['looks.json', 'base.mp4'].forEach((f) => drop.add(f))
   const patch: Record<string, unknown> = { ...c, notes: undefined }

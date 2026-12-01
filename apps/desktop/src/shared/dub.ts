@@ -3,6 +3,7 @@
 // removal) and the page (the text clips).
 
 import { FONTS } from './fonts'
+import type { WordSwap } from './swap-words'
 
 /** The fonts Claude may name for a text's lettering. */
 export const DUB_FONTS = FONTS.map((f) => f.family)
@@ -38,6 +39,8 @@ export type DubText = {
   kind: 'edit' | 'scene' | 'part'
   partOf?: string
   translation: string
+  /** The translation was written in the review: kept exactly as written (never swapped, see swap-words.ts). */
+  edited?: boolean
   category: 'sans' | 'serif' | 'script' | 'display' | 'mono'
   /** The closest of Studio's fonts, as Claude sees it. */
   font?: string
@@ -115,6 +118,8 @@ export interface DubJob {
    * use (the dub, a Reroll) and made again from the sample kept in the dub's folder when needed.
    */
   keepClone?: boolean
+  /** Names said and written in place of others, in every translation (shared/swap-words.ts). */
+  swaps?: WordSwap[]
   /** Put on this project's own timeline (Claude, tests), not in a new project of its own. */
   inPlace?: boolean
   /** Done and put in a new project of its own: that project, its name, and the dub's copy there. */

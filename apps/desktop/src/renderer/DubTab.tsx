@@ -10,6 +10,7 @@ import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import type { VmakeAccount } from '../shared/api'
 import { vmakeCheck, vmakeKnown } from './vmakeAccount'
 import { describeChange, settingsChange, type DubSettings } from '../shared/dub-retry'
+import { cleanSwaps, type WordSwap } from '../shared/swap-words'
 import { dubRunning, unchanged, type DubJob, type DubScan, type DubText, type DubVoice, type DubVoiceLine } from '../shared/dub'
 import { Buttons, Note, Sec, SegRow, SelectRow } from './InspectorBlocks'
 import { BusyBar } from './LibraryBlocks'
@@ -88,6 +89,8 @@ function Setup({ clip, media, last, onAgain }: { clip: Clip; media?: Media; last
   const [captions, setCaptions] = useUi('dub.captions', false)
   // Her clone in the user's ElevenLabs account: deleted after each use unless kept.
   const [keepClone, setKeepClone] = useUi('dub.keepClone', false)
+  // Names the clip says or shows, and what the dub says and writes in their place (as typed; tidied when used).
+  const [swaps, setSwaps] = useUi<WordSwap[]>('dub.swaps', [])
   const [chosenModel, setModel] = useUi('dub.model', 'pro')
   // Remove needs Vmake: None isn't offered then.
   const model = removeText && chosenModel === 'skip' ? 'pro' : chosenModel
@@ -104,6 +107,8 @@ function Setup({ clip, media, last, onAgain }: { clip: Clip; media?: Media; last
     if (media?.hasAudio) setVoice(stopped.voice)
     setCaptions(stopped.captions)
     setKeepClone(!!stopped.keepClone)
+    // Rows typed since are kept (nothing typed is lost): a dub without any of its own leaves them, and Try again lists them.
+    if (stopped.swaps?.length) setSwaps(stopped.swaps)
   }, [stopped?.id])
   const keys = useKeys()
   const [account, setAccount] = useState<VmakeAccount | null>(vmakeKnown)
@@ -120,7 +125,10 @@ function Setup({ clip, media, last, onAgain }: { clip: Clip; media?: Media; last
   const needVmake = text && model !== 'skip' && !cleaned && keys && !keys.vmake
   const needEleven = hears && keys && !keys.elevenlabs
   const anything = text || speaks || (sound && captions)
-  const want: DubSettings = { lang, text, removeText, model: text ? model : 'skip', voice: sound ? voice : 'keep', ...(voice === 'voice' && voiceChosen ? { voiceId: voiceChosen.id, voiceName: voiceChosen.name } : {}), keepClone, captions: sound && captions }
+  // Words are only swapped in what Claude translates: text drawn again, or what's said.
+  const translates = (text && !removeText) || hears
+  const swapped = translates ? cleanSwaps(swaps) : []
+  const want: DubSettings = { lang, text, removeText, model: text ? model : 'skip', voice: sound ? voice : 'keep', ...(voice === 'voice' && voiceChosen ? { voiceId: voiceChosen.id, voiceName: voiceChosen.name } : {}), keepClone, captions: sound && captions, swaps: swapped }
   const change = stopped ? settingsChange(stopped, want) : {}
   const changed = stopped ? describeChange(stopped, change, (l) => LANG_NAMES[l] ?? l) : []
   const again = () => {
@@ -132,7 +140,7 @@ function Setup({ clip, media, last, onAgain }: { clip: Clip; media?: Media; last
     if (!media) return
     if (voice === 'voice' && speaks && !voiceChosen) return void toast('Choose the voice in the Audio tab first, or use her own voice.', 'error')
     onAgain()
-    void dubText({ mediaId: media.id, clipId: clip.id }, { lang, model: text ? model : 'skip', text, removeText, voice: sound ? voice : 'keep', ...(voice === 'voice' && voiceChosen ? { voiceId: voiceChosen.id, voiceName: voiceChosen.name } : {}), ...(voice === 'clone' ? { keepClone } : {}), captions: sound && captions, review: true })
+    void dubText({ mediaId: media.id, clipId: clip.id }, { lang, model: text ? model : 'skip', text, removeText, voice: sound ? voice : 'keep', ...(voice === 'voice' && voiceChosen ? { voiceId: voiceChosen.id, voiceName: voiceChosen.name } : {}), ...(voice === 'clone' ? { keepClone } : {}), ...(swapped.length ? { swaps: swapped } : {}), captions: sound && captions, review: true })
   }
   return (
     <>
@@ -168,6 +176,17 @@ function Setup({ clip, media, last, onAgain }: { clip: Clip; media?: Media; last
       ) : (
         <Note>{media?.hasAudio ? 'The clip’s sound is off, so only its text can be dubbed.' : 'The clip has no sound, so only its text can be dubbed.'}</Note>
       )}
+      {translates && (
+        <>
+          <Sec title="Swap words" />
+          <SwapWords swaps={swaps} onChange={setSwaps} />
+          <Note>
+            {swapped.length
+              ? `The dub says and writes ${swapped.map((p) => `“${p.to}”`).join(', ')} wherever the clip has ${swapped.map((p) => `“${p.from}”`).join(', ')}. A sentence you write yourself in the review stays as you wrote it.`
+              : 'A name the clip says or shows, such as another shop’s, and the name this dub uses in its place, every time.'}
+          </Note>
+        </>
+      )}
       {text && (
         <>
           <Sec title="Text removal" />
@@ -196,6 +215,38 @@ function Setup({ clip, media, last, onAgain }: { clip: Clip; media?: Media; last
 }
 
 const CLONE_CHOICES: [string, string][] = [['delete', 'Delete after use'], ['keep', 'Keep in ElevenLabs']]
+
+/** Swap words: each row a name in the clip and the name the dub uses in its place. */
+function SwapWords({ swaps, onChange }: { swaps: WordSwap[]; onChange: (s: WordSwap[]) => void }) {
+  const set = (i: number, p: Partial<WordSwap>) => onChange(swaps.map((s, k) => (k === i ? { ...s, ...p } : s)))
+  return (
+    <div className="dub-swaps">
+      {swaps.length > 0 && (
+        <div className="dub-swap head" aria-hidden="true">
+          <span>In the clip</span>
+          <span />
+          <span>In the dub</span>
+        </div>
+      )}
+      {swaps.map((s, i) => (
+        <div className="dub-swap" key={i}>
+          <input className="text-input" value={s.from} onChange={(e) => set(i, { from: e.target.value })} placeholder="Old name" aria-label={`Word ${i + 1}, in the clip`} spellCheck={false} autoComplete="off" />
+          <span className="dub-swap-to" aria-hidden="true">
+            <Icon name="chevronRight" size={12} />
+          </span>
+          <input className="text-input" value={s.to} onChange={(e) => set(i, { to: e.target.value })} placeholder="New name" aria-label={`Word ${i + 1}, in the dub`} spellCheck={false} autoComplete="off" />
+          <button type="button" className="dub-btn icon" aria-label={`Remove word ${i + 1}`} title="Remove" onClick={() => onChange(swaps.filter((_, k) => k !== i))}>
+            <Icon name="close" size={12} />
+          </button>
+        </div>
+      ))}
+      <button type="button" className="dub-btn" onClick={() => onChange([...swaps, { from: '', to: '' }])}>
+        <Icon name="plus" size={12} />
+        Add a word
+      </button>
+    </div>
+  )
+}
 
 /**
  * A done dub's clone of her voice: deleted from the user's ElevenLabs account after each use (the
@@ -368,6 +419,7 @@ function Review({ job }: { job: DubJob }) {
     <>
       <Sec title={`Into ${LANG_NAMES[job.lang] ?? job.lang}: pick what to dub`} first />
       <Removal job={job} />
+      {!!job.swaps?.length && <Note>Words swapped: {job.swaps.map((p) => `“${p.to}” in place of “${p.from}”`).join(', ')}. What you write here yourself stays as written.</Note>}
       {shown.length > 0 && (
         <>
           <h4 className="dub-head">On-screen text · {texts.size} of {shown.filter((t) => t.kind === 'edit').length}</h4>

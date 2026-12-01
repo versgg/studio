@@ -12,6 +12,7 @@
 // well they cover it (an earlier dubbing tool's fontfit round 3).
 
 import type { DubChange } from '../shared/dub-retry'
+import type { WordSwap } from '../shared/swap-words'
 import type { DubJob, DubLook, DubScan, DubText, DubVoice, DubVoiceLine } from '../shared/dub'
 import { dubRunning, unchanged } from '../shared/dub'
 import { cuesOf, placeCaptions, recaption } from './captions'
@@ -177,7 +178,7 @@ export async function pickLineTake(job: DubJob, lineId: string, take: number): P
 export const goDub = (id: string, o: { texts: string[]; lines: string[]; edits?: Record<string, string> }) => window.studio.services.dubGo(id, o)
 
 /** Starts a dub of a clip; the clip is busy until it's on the timeline (or cancelled). */
-export type DubOptions = { lang: string; model: string; text: boolean; removeText?: boolean; voice: DubVoice; voiceId?: string; voiceName?: string; keepClone?: boolean; inPlace?: boolean; captions: boolean; review: boolean }
+export type DubOptions = { lang: string; model: string; text: boolean; removeText?: boolean; voice: DubVoice; voiceId?: string; voiceName?: string; keepClone?: boolean; swaps?: WordSwap[]; inPlace?: boolean; captions: boolean; review: boolean }
 
 export async function dubText(target: { mediaId: string; clipId: string }, o: DubOptions | string, model?: string) {
   // (target, lang, model): the on-screen text only, everything dubbed (the UI check and Claude's old call).

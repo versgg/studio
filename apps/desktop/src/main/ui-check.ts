@@ -3213,6 +3213,23 @@ export async function runUiCheck(win: BrowserWindow, out: string, clips: string[
     )
   } else console.log('[ui-check] skip Vmake text removal: set STUDIO_VMAKE_FAKE=1 (the stand-in; the real Vmake is never called from tests)')
 
+  // Swap words (the Dub tab): rows typed and removed as a user would.
+  const swapRows = `const typeIn = (el, v) => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })) }
+       const swapRow = (n) => __t.qa('.inspector .dub-swap:not(.head)')[n]
+       const clearSwaps = async () => { for (let b; (b = __t.q('.inspector .dub-swap button[aria-label^="Remove word"]')); ) { b.click(); await __t.sleep(60) } }
+       const addSwap = async (from, to) => {
+         const n = __t.qa('.inspector .dub-swap:not(.head)').length
+         ;(await __t.until(() => __t.qa('.inspector .dub-swaps > button').find((b) => b.textContent.trim() === 'Add a word'), 3000, 'Add a word')).click()
+         await __t.until(() => swapRow(n), 3000, 'a new row')
+         typeIn(swapRow(n).querySelectorAll('input')[0], from)
+         await __t.sleep(60)
+         typeIn(swapRow(n).querySelectorAll('input')[1], to)
+         await __t.sleep(60)
+       }
+       const dubForm = async (id) => { await __t.until(() => __t.clipEl(id), 3000, 'the clip on the timeline'); __t.click(__t.clipEl(id)); (await __t.until(() => __t.qa('.insp-tabs button').find((b) => b.textContent.trim() === 'Dub'), 3000, 'the Dub tab')).click() }
+       const choices = (label) => __t.until(() => __t.q('.inspector [role="group"][aria-label="' + label + '"]'), 3000, 'the ' + label + ' choices')
+       const choose = async (label, choice) => { const b = [...(await choices(label)).querySelectorAll('button')].find((x) => x.textContent === choice); if (!b) throw new Error('no ' + choice + ' under ' + label); b.click(); await __t.sleep(120) }
+       const notes = () => __t.qa('.inspector .insp-note').map((n) => n.textContent)`
   // Dub, on the stand-ins (STUDIO_VMAKE_FAKE=1 and STUDIO_CLAUDE_FAKE=1), in a project of its own:
   // Vmake starts the moment a dub does, as its own job, before the text is found or picked, and
   // nothing the dub does stops it; the next dub of the clip uses that one removal.
@@ -3451,6 +3468,64 @@ export async function runUiCheck(win: BrowserWindow, out: string, clips: string[
        await S.openProjectAt(back)
        await __t.until(async () => (await __t.snap()).dir === back, 8000, 'the test project again')
        return { text: words[0] }`,
+    )
+    // The user's rule: a dub says and writes one name in place of another, every time.
+    await step(
+      'Dub › Swap words: rows are added in the Dub tab, a half-filled row is no pair, and the note says what the dub will write',
+      `${swapRows}
+       const S = window.__studio
+       const back = (await __t.snap()).dir
+       await S.newProject('Swap text', '9:16')
+       await __t.until(async () => (await __t.snap()).dir !== back, 5000, 'its own project')
+       const r = await window.studio.engine.call('media.import', { paths: [${JSON.stringify(dubClip)}] })
+       await __t.until(async () => !(await __t.snap()).processing.length, 30000, 'the clip to be read')
+       await window.studio.engine.call('timeline.insert', { mediaId: r.imported[0] })
+       const clip = __t.main(await __t.snap()).find((c) => c.mediaId === r.imported[0])
+       await dubForm(clip.id)
+       await choose('On-screen text', 'Translate')
+       await choose('Vmake', 'None')
+       await clearSwaps()
+       // The clip shows "Only 9 days left"; the stand-in "translates" it as it is.
+       await addSwap('DAYS', 'nights')
+       await addSwap('', 'half a row')
+       const says = await __t.until(() => notes().find((t) => /“nights”/.test(t) && /“DAYS”/.test(t)), 3000, 'the note saying what the dub writes')
+       if (/half a row/.test(says)) throw new Error('a half-filled row counts: ' + says)
+       window.__swap = { back, clipId: clip.id }
+       return { rows: __t.qa('.inspector .dub-swap:not(.head)').length, says }`,
+    )
+    await shot('27b-dub-swap-words')
+    await step(
+      'Dub › Swap words: a word typed in the Dub tab is written as the new one in the text the dub draws, however it was capitalised, and the review says what’s swapped',
+      `${swapRows}
+       const S = window.__studio, st = () => S.getState()
+       if (!window.__swap) throw new Error('no rows (the step before it adds them)')
+       const { back } = window.__swap
+       const clip = { id: window.__swap.clipId }
+       const known = new Set(Object.keys(st().dubJobs))
+       ;(await __t.until(() => __t.qa('.inspector button').find((b) => b.textContent === 'Find what to dub' && !b.disabled), 3000, 'Find what to dub')).click()
+       const job = await __t.until(() => Object.values(st().dubJobs).find((j) => j.clipId === clip.id && !known.has(j.id) && ['review', 'failed'].includes(j.state)), 60000, 'the review')
+       if (job.state !== 'review') throw new Error('the dub ' + job.state + ': ' + job.reason)
+       if (JSON.stringify(job.swaps) !== JSON.stringify([{ from: 'DAYS', to: 'nights' }])) throw new Error('the dub’s words to swap: ' + JSON.stringify(job.swaps))
+       const texts = (await window.studio.services.dubResult(job.id)).texts
+       if (!texts.some((t) => /Only 9 nights left/.test(t.translation)) || texts.some((t) => /days/i.test(t.translation))) throw new Error('the translations: ' + texts.map((t) => t.translation).join(' | '))
+       if (!texts.every((t) => /days/.test(t.text))) throw new Error('what’s written in the clip was changed: ' + texts.map((t) => t.text).join(' | '))
+       const shown = await __t.until(() => { const a = __t.qa('.inspector textarea.dub-edit').map((x) => x.value); return a.length && a }, 5000, 'the review’s texts')
+       if (shown.some((v) => /days/i.test(v))) throw new Error('the review shows: ' + shown.join(' | '))
+       const told = notes().find((t) => /Words swapped: “nights” in place of “DAYS”/.test(t))
+       if (!told) throw new Error('the review doesn’t say what’s swapped')
+       await window.studio.services.dubGo(job.id, { texts: texts.filter((t) => t.kind === 'edit').map((t) => t.id), lines: [] })
+       const done = await __t.until(() => (st().dubJobs[job.id]?.state === 'failed' && st().dubJobs[job.id]) || Object.values(st().dubJobs).find((j) => j.clipId === clip.id && !known.has(j.id) && j.id !== job.id && ['applied', 'failed'].includes(j.state)), 60000, 'the dub in its own project')
+       if (done.state !== 'applied') throw new Error('the dub ' + done.state + ': ' + done.reason)
+       const words = (await __t.snap()).project.tracks.flatMap((t) => t.clips).filter((c) => c.text).map((c) => c.text.content)
+       if (words.length !== 1 || !/Only 9 nights left/.test(words[0])) throw new Error('the text clips: ' + words.join(' | '))
+       // The rows go again, so no later dub swaps anything.
+       await dubForm(clip.id)
+       await __t.until(() => swapRow(0), 5000, 'the rows in the new project’s Dub tab')
+       await clearSwaps()
+       if (swapRow(0)) throw new Error('a row is left')
+       await S.openProjectAt(back)
+       await __t.until(async () => (await __t.snap()).dir === back, 8000, 'the test project again')
+       return { told, text: words[0] }`,
     )
   } else console.log('[ui-check] skip Dub: set STUDIO_VMAKE_FAKE=1 and STUDIO_CLAUDE_FAKE=1 (the stand-ins), with the drawtext test clip')
 
@@ -4336,6 +4411,69 @@ export async function runUiCheck(win: BrowserWindow, out: string, clips: string[
       console.log(`[ui-check] FAIL ${herClone}: ${elevenTest.live()} clone(s) left in the account`)
     }
     // The user's rule: a dub opens as a new project of its own, where it's edited; the original stays.
+    const swapSaid = 'Dub › Swap words: a name typed in the Dub tab is said as the new one in every sentence, the review shows it, and a sentence written in the review is said as written'
+    await step(
+      swapSaid,
+      `${swapRows}
+       const S = window.__studio, st = () => S.getState()
+       const back = (await __t.snap()).dir
+       await S.newProject('Swap words', '9:16')
+       await __t.until(async () => (await __t.snap()).dir !== back, 5000, 'its own project')
+       const from = (await __t.snap()).dir
+       const r = await window.studio.engine.call('media.import', { paths: [${JSON.stringify(dubVoice)}] })
+       await __t.until(async () => !(await __t.snap()).processing.length, 30000, 'the clip to be read')
+       await window.studio.engine.call('timeline.insert', { mediaId: r.imported[0] })
+       const clip = __t.main(await __t.snap())[0]
+       // A key for the tab to see (the stand-in never uses it); cleared at the end.
+       await window.studio.services.setKey('elevenlabs', 'ui-check stand-in')
+       window.dispatchEvent(new Event('studio-keys'))
+       try {
+         await dubForm(clip.id)
+         await choose('On-screen text', 'Leave')
+         await choose('Voice', 'Her voice')
+         await choose('Her clone', 'Delete after use')
+         await choose('Captions', 'None')
+         await clearSwaps()
+         // The stand-in hears "This is a test. It has two sentences." and "translates" it as it is.
+         await addSwap('TEST', 'Tindra Hem')
+         await addSwap('two sentences', 'one name')
+         await __t.until(() => notes().find((t) => /“Tindra Hem”, “one name”/.test(t)), 3000, 'the note saying what the dub says')
+         const known = new Set(Object.keys(st().dubJobs))
+         ;(await __t.until(() => __t.qa('.inspector button').find((b) => b.textContent === 'Find what to dub' && !b.disabled), 5000, 'Find what to dub')).click()
+         const job = await __t.until(() => Object.values(st().dubJobs).find((j) => j.clipId === clip.id && !known.has(j.id) && ['review', 'failed'].includes(j.state)), 90000, 'the review')
+         if (job.state !== 'review') throw new Error('the dub ' + job.state + ': ' + job.reason)
+         const areas = await __t.until(() => { const a = __t.qa('.inspector .dub-item.line textarea.dub-edit'); return a.length === 2 && a }, 5000, 'the review’s two sentences')
+         const shown = areas.map((a) => a.value)
+         if (!/This is a Tindra Hem\\.$/.test(shown[0]) || !/It has one name\\.$/.test(shown[1])) throw new Error('the review shows: ' + shown.join(' | '))
+         if (!notes().some((t) => /Words swapped: “Tindra Hem” in place of “TEST”, “one name” in place of “two sentences”/.test(t))) throw new Error('the review doesn’t say what’s swapped')
+         // A sentence written here is the user's own: said as written, the old words and all.
+         typeIn(areas[1], 'It still has two sentences.')
+         await __t.sleep(200)
+         ;(await __t.until(() => __t.qa('.inspector button').find((b) => b.textContent === 'Dub 2 sentences' && !b.disabled), 3000, 'Dub 2 sentences')).click()
+         const done = await __t.until(() => (st().dubJobs[job.id]?.state === 'failed' && st().dubJobs[job.id]) || Object.values(st().dubJobs).find((j) => j.clipId === clip.id && !known.has(j.id) && j.id !== job.id && ['applied', 'failed'].includes(j.state)), 90000, 'the dub in its own project')
+         if (done.state !== 'applied') throw new Error('the dub ' + done.state + ': ' + done.reason)
+         const said = (await window.studio.services.dubResult(done.id)).voice.lines.filter((l) => !l.own).map((l) => l.text)
+         if (said.length !== 2 || !/This is a Tindra Hem\\.$/.test(said[0]) || said[1] !== 'It still has two sentences.') throw new Error('she says: ' + said.join(' | '))
+         // The rows go again (in the original, whose clip still speaks), so no later dub swaps anything.
+         await S.openProjectAt(from)
+         await __t.until(async () => (await __t.snap()).dir === from, 8000, 'the original')
+         await dubForm(clip.id)
+         await __t.until(() => swapRow(0), 5000, 'the rows in the Dub tab')
+         await clearSwaps()
+         if (swapRow(0)) throw new Error('a row is left')
+         return { shown, said }
+       } finally {
+         await window.studio.services.clearKey('elevenlabs')
+         window.dispatchEvent(new Event('studio-keys'))
+         await S.openProjectAt(back)
+         await __t.until(async () => (await __t.snap()).dir === back, 8000, 'the test project again')
+       }`,
+    )
+    const sw = results.find((x) => x.step === swapSaid)
+    if (sw?.ok && elevenTest.live() !== 0) {
+      Object.assign(sw, { ok: false, detail: `${elevenTest.live()} clone(s) left in the account` })
+      console.log(`[ui-check] FAIL ${swapSaid}: ${elevenTest.live()} clone(s) left in the account`)
+    }
     const landsVoice = 'Dub: a voice dub opens as its own new project (the original as it was), and its sentences reroll there'
     await step(
       landsVoice,

@@ -35,6 +35,7 @@ import { dubRunning, unchanged, type DubJob, type DubLook, type DubScan, type Du
 import { buildBase, measureLooks } from './dub-look'
 import { ClaudeSignedOut, langName, readTexts, translateSpeech, type SpeechText } from './dub-read'
 import { canShorten } from '../shared/speech-check'
+import { cleanSwaps, swapTranslations } from '../shared/swap-words'
 import { scanText } from './dub-scan'
 import { CPS, FAKE as ELEVEN_FAKE, cloneFrom, cloneVoice, cutTake, fitLines, iso2, listen, mixBed, removeClone, retime, speakTake, type Spoken } from './dub-voice'
 import { timingOf } from '../shared/speech-timing'
@@ -73,7 +74,7 @@ const safeName = (s: string) => s.replace(/[<>:"/\\|?*\x00-\x1f]+/g, ' ').replac
 const readJson = <T>(f: string): T => JSON.parse(fs.readFileSync(f, 'utf8'))
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-export type DubStart = Pick<DubJob, 'project' | 'clipId' | 'mediaId' | 'name' | 'source' | 'inUs' | 'spanUs' | 'lang' | 'model' | 'text' | 'removeText' | 'voice' | 'voiceId' | 'voiceName' | 'keepClone' | 'inPlace' | 'captions' | 'review'>
+export type DubStart = Pick<DubJob, 'project' | 'clipId' | 'mediaId' | 'name' | 'source' | 'inUs' | 'spanUs' | 'lang' | 'model' | 'text' | 'removeText' | 'voice' | 'voiceId' | 'voiceName' | 'keepClone' | 'swaps' | 'inPlace' | 'captions' | 'review'>
 
 /** A new dub of a clip, started at once. */
 export function start(o: DubStart): DubJob {
@@ -84,7 +85,8 @@ export function start(o: DubStart): DubJob {
   if (o.voice === 'voice' && !o.voiceId) throw new Error('Choose the voice in the Audio tab first.')
   const id = `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
   const stem = safeName(path.parse(o.name).name)
-  const job: DubJob = { id, ...o, dir: path.join(o.project, 'dubs', `${stem} ${o.lang} ${id}`), state: 'preparing', stage: 'Getting the clip ready', fraction: 0.01, startedAt: Date.now() }
+  const swaps = cleanSwaps(o.swaps)
+  const job: DubJob = { id, ...o, swaps: swaps.length ? swaps : undefined, dir: path.join(o.project, 'dubs', `${stem} ${o.lang} ${id}`), state: 'preparing', stage: 'Getting the clip ready', fraction: 0.01, startedAt: Date.now() }
   jobs.set(id, job)
   save(job)
   send(job)
@@ -234,17 +236,21 @@ async function run(job: DubJob, again = false) {
     // 4. Claude reads and translates.
     let texts: DubText[] = []
     if (scan?.blocks.length) {
-      const got = await withClaude(job, file('texts.json'), 'Claude is reading and translating the text', gone, () => readTexts(scan!, job.dir, job.lang, { signal }))
+      const got = await withClaude(job, file('texts.json'), 'Claude is reading and translating the text', gone, () => readTexts(scan!, job.dir, job.lang, { swaps: job.swaps, signal }))
       if (!got) return
       texts = got
     }
     const speechFile = file(`speech-${job.lang}.json`)
     let said: SpeechText[] = []
     if (speech?.lines.length) {
-      if (fs.existsSync(speechFile)) said = readJson<{ lines: SpeechText[] }>(speechFile).lines
-      else {
+      if (fs.existsSync(speechFile)) {
+        // Kept from an earlier run, or written over MCP: the words to swap are swapped in it all the same.
+        const had = readJson<{ lines: SpeechText[] }>(speechFile).lines
+        said = swapTranslations(had, job.swaps)
+        if (said.some((l, i) => l !== had[i])) fs.writeFileSync(speechFile, JSON.stringify({ lines: said }, null, 1))
+      } else {
         const known = texts.filter((t) => t.kind !== 'part').map((t) => t.text)
-        const got = await withClaude(job, speechFile, 'Claude is translating what’s said', gone, () => translateSpeech(rooms(speech!.lines, partEnd, job.lang), job.lang, { from: speech!.language, known, signal }))
+        const got = await withClaude(job, speechFile, 'Claude is translating what’s said', gone, () => translateSpeech(rooms(speech!.lines, partEnd, job.lang), job.lang, { from: speech!.language, known, swaps: job.swaps, signal }))
         if (!got) return
         said = got
         fs.writeFileSync(speechFile, JSON.stringify({ lines: said }, null, 1))
@@ -568,7 +574,7 @@ async function dubVoice(job: DubJob, o: { part: string; partEnd: number; speech:
       return shorten.includes(r.id) ? { ...r, budget: Math.max(Math.round(now * 0.7), Math.round((now * r.seconds * 1.05) / c.dur)) } : { ...r, budget: Math.max(r.budget, now) }
     })
     patch(job, { state: 'reading', stage: `Claude is making ${shorten.length} sentence${shorten.length === 1 ? '' : 's'} shorter`, fraction: 0.5 + round * 0.08 })
-    said = await translateSpeech(shorter, job.lang, { from: o.speech.language, previous: said, signal: undefined })
+    said = await translateSpeech(shorter, job.lang, { from: o.speech.language, previous: said, swaps: job.swaps, signal: undefined })
     seed += 7
   }
   if (best!.long.length) o.notes.push(`${best!.long.length} sentence${best!.long.length === 1 ? ' runs' : 's run'} a little past ${best!.long.length === 1 ? 'its' : 'their'} moment at 12 % faster: ${best!.long.join(', ')}.`)
@@ -692,7 +698,11 @@ export function go(id: string, o: { texts: string[]; lines: string[]; edits?: Re
   if (o.edits && Object.keys(o.edits).length) {
     if (fs.existsSync(file('texts.json'))) {
       const t = readJson<{ lang: string; texts: DubText[] }>(file('texts.json'))
-      for (const x of t.texts) if (o.edits[x.id] != null) x.translation = o.edits[x.id]
+      for (const x of t.texts)
+        if (o.edits[x.id] != null && o.edits[x.id] !== x.translation) {
+          x.translation = o.edits[x.id]
+          x.edited = true
+        }
       fs.writeFileSync(file('texts.json'), JSON.stringify(t, null, 1))
     }
     const sf = file(`speech-${job.lang}.json`)
@@ -725,7 +735,7 @@ export function go(id: string, o: { texts: string[]; lines: string[]; edits?: Re
 export function retry(id: string, change?: DubChange): DubJob | null {
   const job = jobs.get(id)
   if (!job) return null
-  const plan = change && Object.keys(change).length ? retryPlan(job, change) : null
+  const plan = change && Object.keys(change).length ? retryPlan(job, 'swaps' in change ? { ...change, swaps: cleanSwaps(change.swaps) } : change) : null
   live.get(id)?.abort()
   live.delete(id)
   for (const f of plan?.drop ?? []) fs.rmSync(path.join(job.dir, f), { force: true })

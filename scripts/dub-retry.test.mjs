@@ -68,3 +68,43 @@ test('settings that can’t make a dub are refused before anything changes', () 
   assert.throws(() => retryPlan({ ...stopped, removeText: false, text: false }, { voice: 'keep', captions: false }), /Pick something/)
   assert.throws(() => retryPlan(stopped, { model: 'skip' }), /needs Vmake/)
 })
+
+// Swap words: the names a dub says in place of others (shared/swap-words.ts).
+const swap = [{ from: 'Morrowby', to: 'Tindra Hem' }]
+
+test('the same words to swap, typed again: no change', () => {
+  const swapped = { ...stopped, swaps: swap }
+  assert.deepEqual(settingsChange(swapped, tab({ swaps: [{ from: 'Morrowby', to: 'Tindra Hem' }] })), {})
+  assert.deepEqual(settingsChange(stopped, tab({ swaps: [] })), {}, 'none then, none now')
+})
+
+test('words to swap added: the translations are made again and the review comes back', () => {
+  const c = settingsChange(stopped, tab({ swaps: swap }))
+  assert.deepEqual(c, { swaps: swap })
+  assert.deepEqual(describeChange(stopped, c, name), ['“Tindra Hem” in place of “Morrowby”'])
+  const { patch, drop } = retryPlan(stopped, c)
+  assert.deepEqual(patch.swaps, swap)
+  assert.ok('picks' in patch && patch.picks === undefined, 'new translations to look at')
+  assert.ok(drop.includes('texts.json') && drop.includes('speech-sv.json') && drop.includes('voice.json'), drop.join(', '))
+})
+
+test('words to swap taken away: said in the original’s names again', () => {
+  const swapped = { ...stopped, swaps: swap }
+  const c = settingsChange(swapped, tab())
+  assert.deepEqual(c, { swaps: [] })
+  assert.deepEqual(describeChange(swapped, c, name), ['no words swapped'])
+  assert.ok(retryPlan(swapped, c).drop.includes('speech-sv.json'))
+})
+
+test('another language and another name: that language’s kept sentences are made again too', () => {
+  const swapped = { ...stopped, swaps: swap }
+  const { drop } = retryPlan(swapped, settingsChange(swapped, tab({ lang: 'no', swaps: [{ from: 'Morrowby', to: 'Lykta' }] })))
+  assert.ok(drop.includes('speech-no.json') && drop.includes('texts.json'), drop.join(', '))
+})
+
+test('a dub that never got to its picks keeps running on without a review to bring back', () => {
+  const early = { ...stopped, picks: undefined }
+  const { patch, drop } = retryPlan(early, { swaps: swap })
+  assert.ok(!('picks' in patch))
+  assert.ok(drop.includes('texts.json') && drop.includes('speech-sv.json'))
+})

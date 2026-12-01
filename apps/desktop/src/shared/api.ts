@@ -1,6 +1,7 @@
 // The surface the preload exposes to the renderer as `window.studio`.
 
 import type { DubJob, DubLook, DubScan, DubSpoken, DubText, DubVoice, DubVoiceLine } from './dub'
+import type { WordSwap } from './swap-words'
 import type { DubChange } from './dub-retry'
 import type { StemsJob } from './stems'
 import type { TrItem, TrJob, TrLine, TrStems, TrText, TrVoice, TrVoiceChoice } from './translate'
@@ -291,7 +292,7 @@ export interface StudioApi {
      * Visual dub (src/main/dub.ts): a clip's on-screen text found, read and translated by
      * Claude, removed by Vmake and measured, ready for the page to put back as text clips.
      */
-    dubStart(o: { project: string; clipId: string; mediaId: string; name: string; source: string; inUs: number; spanUs: number; lang: string; model: string; text: boolean; voice: DubVoice; voiceId?: string; voiceName?: string; keepClone?: boolean; captions: boolean; review: boolean }): Promise<DubJob | ServiceError>
+    dubStart(o: { project: string; clipId: string; mediaId: string; name: string; source: string; inUs: number; spanUs: number; lang: string; model: string; text: boolean; voice: DubVoice; voiceId?: string; voiceName?: string; keepClone?: boolean; swaps?: WordSwap[]; captions: boolean; review: boolean }): Promise<DubJob | ServiceError>
     /** A project's dubs; ones left running are picked up again. */
     dubJobs(project: string): Promise<DubJob[]>
     /** Home: each project's dubs that still need something (running, waiting, ready, stopped). */

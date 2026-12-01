@@ -19,6 +19,7 @@ import path from 'node:path'
 import type { DubScan, DubText } from '../shared/dub'
 import { DUB_FONTS } from '../shared/dub'
 import { checkSpeech, keepEdited, numbers, type SpeechLine, type SpeechText } from '../shared/speech-check'
+import { swapPrompt, swapTranslations, swapWords, type WordSwap } from '../shared/swap-words'
 
 export { numbers, type SpeechLine, type SpeechText }
 
@@ -73,7 +74,7 @@ const SCHEMA = {
   required: ['texts'],
 }
 
-function prompt(scan: DubScan, lang: string, context: string) {
+function prompt(scan: DubScan, lang: string, context: string, swaps?: WordSwap[]) {
   const name = langName(lang)
   return [
     `You are localising the on-screen text of a short social video ad into ${name}.`,
@@ -86,6 +87,7 @@ function prompt(scan: DubScan, lang: string, context: string) {
     `- translation: the text in natural ${name} as a native copywriter would write it for this ad, in the same tone. ` +
       'Keep brand names, product names (all their words, "Cream" included), numbers and percentages exactly as written. Keep the same number of lines where natural, and about the same length: it replaces the original in the same place. ' +
       'Keep every emoji the original has and add none. The same words get the same translation every time they appear. For "scene" and "part", repeat the text.',
+    swapPrompt(swaps),
     `- category: sans, serif, script, display or mono; font: the closest of these families: ${DUB_FONTS.join(', ')}; weight (100–900), italic, uppercase (all capitals).`,
     '',
     'The texts, in order:',
@@ -98,8 +100,12 @@ function prompt(scan: DubScan, lang: string, context: string) {
 const EMOJI = /\p{Extended_Pictographic}/gu
 export const emojis = (s: string) => (s.match(EMOJI) ?? []).sort().join('')
 
-/** What's wrong with an answer, if anything (the reason goes back to Claude for a second try). */
-export function checkTexts(scan: DubScan, texts: DubText[]): string | null {
+/**
+ * What's wrong with an answer, if anything (the reason goes back to Claude for a second try).
+ * With words to swap, a translation is held against the original as it reads with them swapped:
+ * a new name's own numbers and length aren't faults.
+ */
+export function checkTexts(scan: DubScan, texts: DubText[], swaps?: WordSwap[]): string | null {
   const ids = new Set(scan.blocks.map((b) => b.id))
   const got = new Set(texts.map((t) => t.id))
   const missing = [...ids].filter((i) => !got.has(i))
@@ -108,9 +114,10 @@ export function checkTexts(scan: DubScan, texts: DubText[]): string | null {
     if (!ids.has(t.id)) return `${t.id} is not one of the texts.`
     if (t.kind !== 'edit') continue
     if (!t.translation.trim()) return `${t.id} has no translation.`
-    if (emojis(t.text) !== emojis(t.translation)) return `${t.id}: the translation must keep exactly the original's emoji (${emojis(t.text) || 'none'}).`
-    if (numbers(t.text) !== numbers(t.translation)) return `${t.id}: the translation must keep the original's numbers (${numbers(t.text) || 'none'}).`
-    if (t.translation.length > Math.max(12, t.text.length * 1.6)) return `${t.id}: the translation is much longer than the original (${t.translation.length} vs ${t.text.length} characters); it must fit the same place.`
+    const as = swapWords(t.text, swaps)
+    if (emojis(as) !== emojis(t.translation)) return `${t.id}: the translation must keep exactly the original's emoji (${emojis(as) || 'none'}).`
+    if (numbers(as) !== numbers(t.translation)) return `${t.id}: the translation must keep the original's numbers (${numbers(as) || 'none'}).`
+    if (t.translation.length > Math.max(12, Math.max(t.text.length, as.length) * 1.6)) return `${t.id}: the translation is much longer than the original (${t.translation.length} vs ${t.text.length} characters); it must fit the same place.`
   }
   return null
 }
@@ -153,37 +160,42 @@ export function runClaude<T = { texts: DubText[] }>(exe: string, content: unknow
 }
 
 /** Reads and translates a scan's texts (into `dir/texts.json`), or takes a texts.json already there. */
-export async function readTexts(scan: DubScan, dir: string, lang: string, o: { context?: string; signal?: AbortSignal } = {}): Promise<DubText[]> {
+export async function readTexts(scan: DubScan, dir: string, lang: string, o: { context?: string; signal?: AbortSignal; swaps?: WordSwap[] } = {}): Promise<DubText[]> {
   const file = path.join(dir, 'texts.json')
+  const keep = (texts: DubText[]) => {
+    fs.writeFileSync(file, JSON.stringify({ lang, texts }, null, 1))
+    return texts
+  }
   if (fs.existsSync(file)) {
-    const texts = JSON.parse(fs.readFileSync(file, 'utf8')).texts as DubText[]
-    const wrong = checkTexts(scan, texts)
-    if (!wrong) return texts
+    // Kept from an earlier run, or written over MCP: the words to swap are swapped in it all the same.
+    const had = JSON.parse(fs.readFileSync(file, 'utf8')).texts as DubText[]
+    const texts = swapTranslations(had, o.swaps)
+    if (!checkTexts(scan, texts, o.swaps)) return texts.some((t, i) => t !== had[i]) ? keep(texts) : texts
   }
   if (FAKE) {
     const texts = scan.blocks.map((b): DubText => {
       const text = b.lines.map((l) => l.text).join('\n')
       return { id: b.id, text, kind: 'edit', translation: `${lang.toUpperCase()}: ${text}`, category: 'sans' }
     })
-    fs.writeFileSync(file, JSON.stringify({ lang, texts }, null, 1))
-    return texts
+    return keep(swapTranslations(texts, o.swaps))
   }
   const exe = findClaude()
   if (!exe) throw new ClaudeSignedOut('Claude Code is not installed on this computer, so nothing can read and translate the text.')
   const image = (f: string) => ({ type: 'image', source: { type: 'base64', media_type: f.endsWith('.png') ? 'image/png' : 'image/jpeg', data: fs.readFileSync(path.join(dir, f)).toString('base64') } })
   const content: unknown[] = []
   for (const b of scan.blocks) content.push({ type: 'text', text: `${b.id}:` }, image(b.crop), image(b.frame))
-  content.push({ type: 'text', text: prompt(scan, lang, o.context ?? '') })
-  let answer = await runClaude(exe, content, o.signal)
-  let wrong = checkTexts(scan, answer.texts)
+  content.push({ type: 'text', text: prompt(scan, lang, o.context ?? '', o.swaps) })
+  // Whatever Claude wrote, no old name is left in a translation (and the check reads it that way).
+  const ask = async () => swapTranslations((await runClaude(exe, content, o.signal)).texts, o.swaps)
+  let texts = await ask()
+  let wrong = checkTexts(scan, texts, o.swaps)
   if (wrong) {
     content.push({ type: 'text', text: `Your previous answer had a problem: ${wrong} Answer again for every id, fixing it.` })
-    answer = await runClaude(exe, content, o.signal)
-    wrong = checkTexts(scan, answer.texts)
+    texts = await ask()
+    wrong = checkTexts(scan, texts, o.swaps)
     if (wrong) throw new Error(`Claude's reading didn't hold up: ${wrong}`)
   }
-  fs.writeFileSync(file, JSON.stringify({ lang, texts: answer.texts }, null, 1))
-  return answer.texts
+  return keep(texts)
 }
 
 const SPEECH_SCHEMA = {
@@ -199,9 +211,11 @@ const SPEECH_SCHEMA = {
  * heard as "Lumma Vee" that the video shows as "Lumavee". With `previous`, the script is
  * made shorter where `lines` say so, as a whole again (never one sentence on its own), keeping
  * the numbers it has now; a sentence written in the review (`edited`) comes back as written.
+ * With `swaps`, Claude is told the names to use in place of others, and any old name left in
+ * its answer is replaced here (never in a sentence written in the review).
  */
-export async function translateSpeech(lines: SpeechLine[], lang: string, o: { from?: string; known?: string[]; previous?: SpeechText[]; signal?: AbortSignal } = {}): Promise<SpeechText[]> {
-  if (FAKE) return keepEdited(lines.map((l) => ({ id: l.id, text: l.heard, translation: `${lang.toUpperCase()}: ${l.heard}` })), o.previous)
+export async function translateSpeech(lines: SpeechLine[], lang: string, o: { from?: string; known?: string[]; previous?: SpeechText[]; swaps?: WordSwap[]; signal?: AbortSignal } = {}): Promise<SpeechText[]> {
+  if (FAKE) return keepEdited(swapTranslations(lines.map((l) => ({ id: l.id, text: l.heard, translation: `${lang.toUpperCase()}: ${l.heard}` })), o.swaps), o.previous)
   const exe = findClaude()
   if (!exe) throw new ClaudeSignedOut('Claude Code is not installed on this computer, so nothing can translate the speech.')
   const name = langName(lang)
@@ -213,6 +227,7 @@ export async function translateSpeech(lines: SpeechLine[], lang: string, o: { fr
     '- about as many characters as "budget" (what fits the time the original took); never longer by much, and if the original is long, say it more simply rather than speed it up;',
     '- keep brand names, product names, numbers and percentages; write names the way they are pronounced as words (Lumavee, not LUMAVEE, which a voice would spell out letter by letter); no abbreviations, brackets or stage directions; numbers as they are spoken naturally;',
     '- keep what each sentence says: drop filler words before you drop meaning.',
+    swapPrompt(o.swaps),
     o.previous ? `This is a second pass: your last translation is given as "now". Keep it, except make the sentences listed as too long shorter (to their budget), and adjust their neighbours only if the meaning needs it. Keep the numbers and prices in "now", even where they differ from what was heard: they were set for this market.` : '',
     o.previous?.some((p) => p.edited) ? 'Sentences marked "fixed" were written by the person who reviewed the translation: return their "now" exactly as it is.' : '',
     'Return every id.',
@@ -226,14 +241,18 @@ export async function translateSpeech(lines: SpeechLine[], lang: string, o: { fr
     .filter(Boolean)
     .join('\n')
   const content: unknown[] = [{ type: 'text', text }]
-  let answer = await runClaude<{ lines: SpeechText[] }>(exe, content, o.signal, SPEECH_SCHEMA, 'lines')
-  const wrong = checkSpeech(lines, answer.lines, 1.15, o.previous)
+  // Whatever Claude wrote, no old name is left in what's said.
+  const ask = async () => swapTranslations((await runClaude<{ lines: SpeechText[] }>(exe, content, o.signal, SPEECH_SCHEMA, 'lines')).lines, o.swaps)
+  // The numbers are held against what was said as it reads with the words swapped (a new name may have its own).
+  const check = (got: SpeechText[], slack: number) => checkSpeech(lines, got.map((g) => ({ ...g, text: swapWords(g.text, o.swaps) })), slack, o.previous)
+  let got = await ask()
+  const wrong = check(got, 1.15)
   if (wrong) {
     content.push({ type: 'text', text: `Your answer had a problem: ${wrong} Answer again for every id.` })
-    answer = await runClaude<{ lines: SpeechText[] }>(exe, content, o.signal, SPEECH_SCHEMA, 'lines')
-    const still = checkSpeech(lines, answer.lines, 1.3, o.previous)
+    got = await ask()
+    const still = check(got, 1.3)
     if (still && !/too long/.test(still)) throw new Error(`Claude's translation didn't hold up: ${still}`)
   }
-  const kept = keepEdited(answer.lines, o.previous)
+  const kept = keepEdited(got, o.previous)
   return lines.map((l) => kept.find((a) => a.id === l.id)!)
 }
