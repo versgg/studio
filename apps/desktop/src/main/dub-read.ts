@@ -103,7 +103,9 @@ export const emojis = (s: string) => (s.match(EMOJI) ?? []).sort().join('')
 /**
  * What's wrong with an answer, if anything (the reason goes back to Claude for a second try).
  * With words to swap, a translation is held against the original as it reads with them swapped:
- * a new name's own numbers and length aren't faults.
+ * a new name's own numbers and length aren't faults. A translation written in the review
+ * (`edited`) isn't checked: it's the user's own (a price for this market, the text emptied to
+ * leave it as filmed), and failing it threw the whole kept answer away, their words with it.
  */
 export function checkTexts(scan: DubScan, texts: DubText[], swaps?: WordSwap[]): string | null {
   const ids = new Set(scan.blocks.map((b) => b.id))
@@ -112,7 +114,7 @@ export function checkTexts(scan: DubScan, texts: DubText[], swaps?: WordSwap[]):
   if (missing.length) return `No answer for ${missing.join(', ')}.`
   for (const t of texts) {
     if (!ids.has(t.id)) return `${t.id} is not one of the texts.`
-    if (t.kind !== 'edit') continue
+    if (t.kind !== 'edit' || t.edited) continue
     if (!t.translation.trim()) return `${t.id} has no translation.`
     const as = swapWords(t.text, swaps)
     if (emojis(as) !== emojis(t.translation)) return `${t.id}: the translation must keep exactly the original's emoji (${emojis(as) || 'none'}).`

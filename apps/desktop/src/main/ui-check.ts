@@ -3527,6 +3527,30 @@ export async function runUiCheck(win: BrowserWindow, out: string, clips: string[
        await __t.until(async () => (await __t.snap()).dir === back, 8000, 'the test project again')
        return { told, text: words[0] }`,
     )
+    await step(
+      'Dub › Swap words: an on-screen text written in the review is drawn as written, its old word and another number and all',
+      `const S = window.__studio, st = () => S.getState()
+       const back = (await __t.snap()).dir
+       await S.newProject('Review words', '9:16')
+       await __t.until(async () => (await __t.snap()).dir !== back, 5000, 'its own project')
+       const r = await window.studio.engine.call('media.import', { paths: [${JSON.stringify(dubClip)}] })
+       await __t.until(async () => !(await __t.snap()).processing.length, 30000, 'the clip to be read')
+       await window.studio.engine.call('timeline.insert', { mediaId: r.imported[0] })
+       const clip = __t.main(await __t.snap()).find((c) => c.mediaId === r.imported[0])
+       await S.dubText({ mediaId: clip.mediaId, clipId: clip.id }, { lang: 'da', model: 'skip', text: true, voice: 'keep', captions: false, review: true, inPlace: true, swaps: [{ from: 'days', to: 'nights' }] })
+       const job = await __t.until(() => Object.values(st().dubJobs).find((j) => j.clipId === clip.id && ['review', 'failed'].includes(j.state)), 60000, 'the review')
+       if (job.state !== 'review') throw new Error('the dub ' + job.state + ': ' + job.reason)
+       const text = (await window.studio.services.dubResult(job.id)).texts.find((t) => t.kind === 'edit')
+       if (!/Only 9 nights left/.test(text.translation)) throw new Error('Claude’s translation: ' + text.translation)
+       await window.studio.services.dubGo(job.id, { texts: [text.id], lines: [], edits: { [text.id]: 'Only 5 days left' } })
+       await __t.until(() => ['applied', 'failed'].includes(st().dubJobs[job.id]?.state), 60000, 'the dub on the timeline')
+       if (st().dubJobs[job.id].state !== 'applied') throw new Error('the dub ' + st().dubJobs[job.id].state + ': ' + st().dubJobs[job.id].reason)
+       const words = (await __t.snap()).project.tracks.flatMap((t) => t.clips).filter((c) => c.text).map((c) => c.text.content)
+       if (words.length !== 1 || words[0] !== 'Only 5 days left') throw new Error('the text clips: ' + words.join(' | '))
+       await S.openProjectAt(back)
+       await __t.until(async () => (await __t.snap()).dir === back, 8000, 'the test project again')
+       return { text: words[0] }`,
+    )
   } else console.log('[ui-check] skip Dub: set STUDIO_VMAKE_FAKE=1 and STUDIO_CLAUDE_FAKE=1 (the stand-ins), with the drawtext test clip')
 
   // Apply to all text: the look and the transform (size, scale, a drag in the player) go to every
