@@ -1097,6 +1097,39 @@ export async function runUiCheck(win: BrowserWindow, out: string, clips: string[
      await __t.until(() => __t.q('.editor-grid'), 3000, 'the editor')
      return { confirm: text.slice(0, 90), gone }`,
   )
+  // Deleting the open project moves Studio to another one first, which left Home and came back:
+  // the list it loaded then still had every project, and the list loaded after the deletes went
+  // to the Home that had gone, so the deleted ones stayed, their pictures broken.
+  await step(
+    'Home: several projects deleted together, the open one among them, all leave the list',
+    `const s0 = await __t.snap()
+     const a = await window.studio.app.saveProjectAs(s0.dir, 'Delete together A', false)
+     const b = await window.studio.app.saveProjectAs(s0.dir, 'Delete together B', false)
+     const row = (d) => __t.qa('.home-row').find((r) => r.getAttribute('title') === d)
+     __t.key('w', { ctrlKey: true, code: 'KeyW' })
+     await __t.until(() => row(a) && row(b), 5000, 'the two copies')
+     row(a).click()
+     await __t.until(async () => __t.q('.editor-grid') && (await __t.snap()).dir === a, 5000, 'copy A open')
+     __t.key('w', { ctrlKey: true, code: 'KeyW' })
+     await __t.until(() => row(a)?.classList.contains('current') && row(b), 5000, 'Home with A open')
+     for (const d of [a, b]) row(d).querySelector('.home-pick').click()
+     await __t.until(() => __t.qa('.home-row.picked').length === 2, 2000, 'both picked')
+     const r = __t.rect(row(b))
+     row(b).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 40, clientY: r.top + 20 }))
+     ;(await __t.until(() => [...__t.qa('.context-menu button')].find((x) => x.textContent.startsWith('Delete')), 2000, 'the menu')).click()
+     await __t.until(() => __t.q('.pd .pd-text'), 3000, 'the confirmation')
+     ;[...__t.qa('.pd button')].find((x) => x.textContent === 'Delete for good').click()
+     await __t.until(async () => !(await window.studio.app.existing([a, b])).some(Boolean), 6000, 'both folders gone')
+     await __t.until(() => !row(a) && !row(b), 4000, 'both off the list')
+     await __t.sleep(1000)
+     if (row(a) || row(b)) throw new Error('a deleted project came back on the list')
+     const broken = __t.qa('.home-row img').filter((i) => i.complete && i.naturalWidth === 0).length
+     if (broken) throw new Error(broken + ' broken pictures on Home')
+     const open = (await __t.snap()).dir
+     row(s0.dir).click()
+     await __t.until(() => __t.q('.editor-grid'), 4000, 'the editor')
+     return { openAfter: open === s0.dir ? 'the original' : open.split('/').pop(), rows: __t.qa('.home-row').length }`,
+  )
   await shot('15-home-panels')
 
   // Home's projects as a list (thumbnail size) or a grid (per row), picked with clicks or a box.

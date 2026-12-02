@@ -93,8 +93,18 @@ export function Home() {
     }
     setBusy(null)
   }
+  // The list, asked for again whenever projects change (projectsChanged), wherever that happens:
+  // deleting the open project leaves Home and comes back, so the Home that asked may be gone.
+  // An answer older than the latest question is dropped (it was read before the change).
+  const asked = useRef(0)
+  const reload = () => {
+    const n = ++asked.current
+    window.studio.app.projects(recentProjects()).then((list) => n === asked.current && setProjects(list))
+  }
   useEffect(() => {
-    window.studio.app.projects(recentProjects()).then(setProjects)
+    reload()
+    listChanged.add(reload)
+    return () => void listChanged.delete(reload)
   }, [])
   // Each project's dubs (running, waiting for picks, ready, stopped), kept up to date as they go.
   const [dubs, setDubs] = useState<Record<string, DubJob[]>>({})
@@ -135,7 +145,6 @@ export function Home() {
     if (dir !== current) await openProjectAt(dir)
     setState({ page: 'edit' })
   }
-  const reload = () => window.studio.app.projects(recentProjects()).then(setProjects)
 
   // Picked projects: Ctrl+click, Shift+click, or a box dragged anywhere from the Projects
   // heading down (it holds on to what it passed while the page scrolls).
@@ -192,7 +201,7 @@ export function Home() {
   }
   const duplicate = async (list: ProjectInfo[]) => {
     for (const p of list) await window.studio.app.saveProjectAs(p.dir, `${p.name} copy`, false)
-    reload()
+    projectsChanged()
   }
   const menuFor = (e: React.MouseEvent, p: ProjectInfo) => {
     e.preventDefault()
@@ -227,7 +236,7 @@ export function Home() {
     await window.studio.app.renameProject(renaming.dir, name)
     // The open project is held by the engine: open it again so the new name sticks.
     if (renaming.dir === current) await openProjectAt(renaming.dir)
-    reload()
+    projectsChanged()
   }
   const remove = async () => {
     if (!confirm) return
@@ -253,7 +262,7 @@ export function Home() {
     } catch (e) {
       toast(`Couldn't delete ${what}: ${(e as Error).message}`, 'error')
     }
-    reload()
+    projectsChanged()
   }
 
   // Keys on Home (before the editor's): Ctrl+A picks every project shown, Delete deletes the
@@ -568,7 +577,7 @@ export function Home() {
                         <td>
                           <span className="home-name">
                             <PickBox on={picked.includes(p.dir)} name={p.name} onToggle={() => togglePick(p.dir)} />
-                            {p.poster ? <img src={fileUrl(p.poster)} alt="" draggable={false} style={{ width: w, height: view.thumb, flexBasis: w }} /> : <span className="home-poster" style={{ width: w, height: view.thumb, flexBasis: w }} />}
+                            {p.poster ? <img src={fileUrl(p.poster)} alt="" draggable={false} onError={hideBroken} style={{ width: w, height: view.thumb, flexBasis: w }} /> : <span className="home-poster" style={{ width: w, height: view.thumb, flexBasis: w }} />}
                             <span>
                               {nameOf(p)}
                               <span className="sub">
@@ -642,6 +651,15 @@ function madeText(made: Record<string, number>) {
   return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : (parts[0] ?? '')
 }
 
+/** Every mounted Home's list loader; `projectsChanged` has them all read the projects again. */
+const listChanged = new Set<() => void>()
+function projectsChanged() {
+  for (const f of [...listChanged]) f()
+}
+
+/** A picture that can't be loaded (its file just deleted) shows as the empty frame, not a broken image. */
+const hideBroken = (e: React.SyntheticEvent<HTMLImageElement>) => void (e.currentTarget.style.visibility = 'hidden')
+
 /** Sharper stills asked for this session, by project and poster (a new first clip is a new poster). */
 const stills = new Map<string, Promise<string | null>>()
 function stillFor(p: ProjectInfo) {
@@ -687,7 +705,7 @@ function ProjectPic({ p, sharp }: { p: ProjectInfo; sharp: boolean }) {
     }
   }, [sharp, p.dir, p.poster])
   const src = sharp && still ? still : p.poster
-  return <span className="home-card-pic" style={{ aspectRatio: `${p.width} / ${p.height}` }}>{src && <img src={fileUrl(src)} alt="" draggable={false} />}</span>
+  return <span className="home-card-pic" style={{ aspectRatio: `${p.width} / ${p.height}` }}>{src && <img key={src} src={fileUrl(src)} alt="" draggable={false} onError={hideBroken} />}</span>
 }
 
 /** A project's dub, under its name: a spinner while it runs, or what it's waiting for. */
