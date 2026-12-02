@@ -304,6 +304,14 @@ impl Project {
             return err(format!("The {} track is locked", self.track_name(&self.tracks[ti])));
         }
         self.check_unlocked(&ids)?;
+        // Which of them sit clear of their neighbours now: only a clip the cut puts onto
+        // another moves to a free track. One already overlapping (a translation's line that
+        // starts in the last one's tail) moves left with the rest and stays where it is.
+        let clear: Vec<String> = ids
+            .iter()
+            .filter(|id| self.find_clip(id).is_some_and(|(t, i)| crate::model::fits(&self.tracks[t], &self.tracks[t].clips[i])))
+            .cloned()
+            .collect();
         let mut new_links: Vec<(String, String)> = vec![];
         for t in 0..self.tracks.len() {
             let clips = std::mem::take(&mut self.tracks[t].clips);
@@ -354,7 +362,7 @@ impl Project {
         }
         self.normalize();
         // A linked clip that moved onto another clip of its track hops to a free one.
-        for id in &ids {
+        for id in &clear {
             let Some((t, i)) = self.find_clip(id).filter(|(t, _)| !self.tracks[*t].main) else { continue };
             if crate::model::fits(&self.tracks[t], &self.tracks[t].clips[i]) {
                 continue;
@@ -652,6 +660,28 @@ mod tests {
         assert!(p.remove_range(&vt, 20 * SECOND, 21 * SECOND).is_err(), "nothing from there on");
         p.set_track(&vt, TrackChange { locked: Some(true), ..Default::default() }).unwrap();
         assert!(p.remove_range(&vt, 0, SECOND).is_err());
+    }
+
+    #[test]
+    fn a_cut_leaves_clips_that_already_overlapped_on_their_track() {
+        // Repro (2026-12-02): a translation put its second line 69 ms into the first one's
+        // tail, on the same sound track. Cutting a stretch out of the first line moved both
+        // left together, yet the second went onto a new track of its own.
+        let mut p = project();
+        let first = p.insert_on_new_track("vo", 0).unwrap();
+        let (t, i) = p.find_clip(&first).unwrap();
+        let mut second = p.tracks[t].clips[i].clone();
+        second.id = p.make_id("c");
+        second.start_us = p.tracks[t].clips[i].end_us() - 69_000;
+        p.tracks[t].clips.push(second.clone());
+        p.normalize();
+        let (track, tracks) = (p.tracks[t].id.clone(), p.tracks.len());
+        let d = p.remove_range(&track, SECOND, SECOND + 116_000).unwrap();
+        assert_eq!(p.tracks.len(), tracks, "no new track");
+        let on = |p: &Project, id: &str| p.tracks[p.find_clip(id).unwrap().0].id.clone();
+        assert_eq!(on(&p, &second.id), track, "the second line stays on its track");
+        assert_eq!(p.clip(&second.id).unwrap().start_us, second.start_us - d, "and moves left with the cut");
+        assert_eq!(p.tracks[p.find_clip(&first).unwrap().0].clips.len(), 3, "the first line in two pieces, then the second");
     }
 
     #[test]
