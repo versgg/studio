@@ -21,6 +21,7 @@ import { registerFiles } from './files'
 import { registerSounds } from './sounds'
 import * as dub from './dub'
 import * as stems from './stems'
+import { recognise } from './music'
 import * as translate from './translate'
 import * as download from './download'
 import { accountVoices, readVoice } from './voice-read'
@@ -154,6 +155,14 @@ export function registerServices() {
   // Stems from the stems server (stems.ts): the page names the clip's stretch of its file; the
   // part is cut, sent and the stems brought back into the project here. A project's jobs are
   // picked up again when it's listed (opened).
+  // Recognize music: Shazam on the stretch a clip plays, through the stems server's music route.
+  ipcMain.handle('music:recognise', async (_e, o: Parameters<typeof recognise>[0]) => {
+    try {
+      return await recognise(o)
+    } catch (e) {
+      return failure(e)
+    }
+  })
   ipcMain.handle('stems:start', (_e, o: Parameters<typeof stems.start>[0]) => tried(() => stems.start(o)))
   ipcMain.handle('stems:jobs', (_e, project: string) => stems.list(project))
   ipcMain.handle('stems:cancel', (_e, dir: string) => stems.cancel(dir))

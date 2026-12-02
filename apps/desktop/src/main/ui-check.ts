@@ -2868,6 +2868,45 @@ export async function runUiCheck(win: BrowserWindow, out: string, clips: string[
        await window.studio.engine.call('timeline.delete', { clipIds: [pic.id] })
        return { sound: soundTabs, picture: picTabs }`,
     )
+    // Recognize music… (main/music.ts, the stems server's music route; the stand-in names a song).
+    await step(
+      'Recognize music: right-click a sound clip › Recognize music… shows the song Shazam names, where it was heard',
+      `${lib}
+       __t.key('Escape')
+       const s = await __t.snap()
+       const c = vo(s)
+       await select(c.id)
+       const el = __t.clipEl(c.id), r = __t.rect(el)
+       el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 20, clientY: r.top + r.height / 2 }))
+       ;(await __t.until(() => [...__t.qa('.context-menu button')].find((b) => b.textContent.startsWith('Recognize music')), 2000, 'Recognize music… in the menu')).click()
+       await __t.until(() => __t.q('.music-wait') || __t.q('.music-songs'), 3000, 'the window listening')
+       const song = await __t.until(() => __t.q('.music-songs .stems-song strong'), 10000, 'the song')
+       if (song.textContent !== 'Stand-in Song') throw new Error('it named ' + song.textContent)
+       const text = __t.q('.music-songs .stems-song-text').textContent
+       if (!/Heard 0:00 into the clip, 0:42 into the song/.test(text)) throw new Error('where: ' + text)
+       return { song: song.textContent, where: text.replace('Stand-in Song', '').slice(0, 90) }`,
+    )
+    await shot('29-recognize-music')
+    await step(
+      'Recognize music: asked again it answers from the kept answer, and Listen again asks anew',
+      `${lib}
+       ;[...__t.qa('.modal button')].find((b) => b.textContent === 'Done').click()
+       await __t.until(() => !__t.q('.music-body'), 2000, 'the window closed')
+       const s = await __t.snap()
+       const c = vo(s)
+       const el = __t.clipEl(c.id), r = __t.rect(el)
+       el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 20, clientY: r.top + r.height / 2 }))
+       ;(await __t.until(() => [...__t.qa('.context-menu button')].find((b) => b.textContent.startsWith('Recognize music')), 2000, 'the menu')).click()
+       await __t.until(() => __t.q('.music-songs .stems-song'), 3000, 'the kept answer')
+       const note = __t.q('.modal .footer-note').textContent
+       if (note !== 'Heard before.') throw new Error('note: ' + note)
+       ;[...__t.qa('.modal button')].find((b) => b.textContent === 'Listen again').click()
+       await __t.until(() => __t.q('.music-wait'), 2000, 'listening again')
+       await __t.until(() => __t.q('.music-songs .stems-song'), 10000, 'the song again')
+       const again = __t.q('.modal .footer-note').textContent
+       ;[...__t.qa('.modal button')].find((b) => b.textContent === 'Done').click()
+       return { first: note, afterListenAgain: again || '(fresh)' }`,
+    )
     await step(
       'Stems: before separating, the tab says what it does and how long it takes, with one button',
       `${lib}

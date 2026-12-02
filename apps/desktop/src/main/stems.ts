@@ -137,7 +137,7 @@ interface RemoteStems {
   /** The read's `audio.music`: Shazam's matches, or one named from the lyrics. */
   music?: RemoteSong[]
 }
-interface RemoteSong {
+export interface RemoteSong {
   title?: string
   artist?: string
   album?: string
@@ -208,7 +208,7 @@ const online: Remote = {
  * The songs the server's read named, in Studio's words, each cover saved beside the stems (a cover
  * that won't come is left out; the song still shows).
  */
-async function songsOf(music: RemoteSong[], dir: string, signal: AbortSignal): Promise<Song[]> {
+export async function songsOf(music: RemoteSong[], dir: string, signal: AbortSignal): Promise<Song[]> {
   const out: Song[] = []
   for (const [i, t] of music.entries()) {
     if (!t.title) continue

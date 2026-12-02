@@ -33,6 +33,16 @@ export type StemsState = 'cutting' | 'uploading' | 'waiting' | 'separating' | 'd
  * A song in the sound sent, as the server's read names it: matched by Shazam (title, artist and the
  * rest), or, when Shazam found none, named from the lyrics the server heard (`fromLyrics`).
  */
+/** Recognize music's answer: the songs heard in the stretch sent (none: an empty list). */
+export interface MusicAnswer {
+  songs: Song[]
+  /** Seconds heard; `heardAll` false when the clip was longer than the server listens to. */
+  seconds: number
+  heardAll?: boolean
+  /** Asked before: the kept answer. */
+  cached?: boolean
+}
+
 export interface Song {
   title: string
   artist?: string

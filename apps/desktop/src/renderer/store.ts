@@ -246,7 +246,7 @@ export interface Toast {
   text: string
 }
 
-export type Dialog = null | 'export' | 'exportProjects' | 'new' | 'shortcuts' | 'about' | 'crop' | 'vmake' | 'voices' | 'clone' | 'saveAs' | 'versions' | 'saveLayout' | 'workspaces' | 'start' | 'whatsNew' | 'report' | 'prefs' | 'mcp' | 'design' | 'download' | 'director' | 'changeVoice' | 'changeWords'
+export type Dialog = null | 'export' | 'exportProjects' | 'new' | 'shortcuts' | 'about' | 'crop' | 'vmake' | 'voices' | 'clone' | 'saveAs' | 'versions' | 'saveLayout' | 'workspaces' | 'start' | 'whatsNew' | 'report' | 'prefs' | 'mcp' | 'design' | 'download' | 'director' | 'changeVoice' | 'changeWords' | 'music'
 
 /** Where the library is looking: everything, loose imports, or a linked folder's id. */
 export type LibraryScope = 'all' | 'loose' | string
@@ -322,6 +322,8 @@ export interface State {
   vmakeTarget: { mediaId: string; clipId?: string } | null
   /** What Change voice… is for: sound clips on the timeline, or files in the library. */
   voiceTarget: { clipIds: string[] } | { mediaIds: string[] } | null
+  /** What Recognize music… listens to: the stretch of a file a clip plays (or a whole library file). */
+  musicTarget: { name: string; source: string; inUs: number; spanUs: number; speed: number } | null
   /** The sentence Change words said… is for (a clip a translation or a dub spoke). */
   wordsTarget: string | null
   /** What Send to Director sends: a sound track's clips (only these when several were selected; null for all of them). */
@@ -408,6 +410,7 @@ let state: State = {
   tasks: [],
   vmakeTarget: null,
   voiceTarget: null,
+  musicTarget: null,
   wordsTarget: null,
   directorTarget: null,
   vmakeJobs: {},
@@ -1021,7 +1024,7 @@ export function startStore() {
     if (now && !sameFolder(now, openDir)) {
       const from = openDir
       openDir = now
-      if (from) setState({ libraryPicked: [], source: null, dialog: null, vmakeTarget: null, voiceTarget: null, wordsTarget: null, directorTarget: null, exportClips: null, cropClip: null, tasks: state.tasks.filter((t) => t.kind === 'vmake' || t.kind === 'stems') })
+      if (from) setState({ libraryPicked: [], source: null, dialog: null, vmakeTarget: null, voiceTarget: null, musicTarget: null, wordsTarget: null, directorTarget: null, exportClips: null, cropClip: null, tasks: state.tasks.filter((t) => t.kind === 'vmake' || t.kind === 'stems') })
       for (const f of switchHooks) {
         try {
           f(from, now)
@@ -1770,6 +1773,19 @@ export function openChangeWords(clipId: string) {
 /** Change voice…: the voice list, for sound clips or library files (audio.ts `changeVoice`). */
 export function openChangeVoice(target: { clipIds: string[] } | { mediaIds: string[] }) {
   setState({ dialog: 'changeVoice', voiceTarget: target, menu: null })
+}
+
+/** Recognize music… on a clip (the stretch of its file it plays, at the file's own speed) or a library file (all of it). */
+export function openRecognizeMusic(target: { clipId: string } | { mediaId: string }) {
+  const snap = state.snap
+  const clip = 'clipId' in target ? findClip(snap, target.clipId)?.clip : undefined
+  const media = mediaById(snap, clip ? clip.mediaId : 'mediaId' in target ? target.mediaId : '')
+  if (!media || media.missing) return
+  const speed = clip?.speed ?? 1
+  const musicTarget = clip
+    ? { name: media.name, source: media.path, inUs: clip.inUs, spanUs: Math.round(clip.durationUs * speed), speed }
+    : { name: media.name, source: media.path, inUs: 0, spanUs: media.durationUs, speed: 1 }
+  setState({ dialog: 'music', musicTarget, menu: null })
 }
 
 // Text removal with Vmake, on the user's own Vmake account. The main process runs each job

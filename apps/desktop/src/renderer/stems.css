@@ -48,3 +48,12 @@
 .stems-song-text small { font-size: 11px; color: #8a8a93; }
 .stems-song-text small:empty { display: none; }
 .stems-song-note { color: #c9a54a; }
+
+/* Recognize music… (MusicDialog.tsx): the clip heard, a wait line, then the song card. */
+.music-body { min-width: 420px; gap: 12px; }
+.music-what { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: 12px; color: var(--text-3); min-width: 0; }
+.music-what strong { color: var(--text-1, #ededef); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.music-wait { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 13px; color: var(--text-2, #a3a3ab); }
+.music-error { margin: 6px 0; font-size: 13px; color: #f59a95; }
+.music-songs { animation: music-in 200ms ease; }
+@keyframes music-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }

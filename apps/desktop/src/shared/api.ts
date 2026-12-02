@@ -3,7 +3,7 @@
 import type { DubJob, DubLook, DubScan, DubSpoken, DubText, DubVoice, DubVoiceLine } from './dub'
 import type { WordSwap } from './swap-words'
 import type { DubChange } from './dub-retry'
-import type { StemsJob } from './stems'
+import type { MusicAnswer, StemsJob } from './stems'
 import type { TrItem, TrJob, TrLine, TrStems, TrText, TrVoice, TrVoiceChoice } from './translate'
 import type { CcDraft, CcProject } from './capcut'
 import type { VcRun } from './voice-change'
@@ -282,6 +282,8 @@ export interface StudioApi {
      * the stems back into the project's stems folder (src/main/stems.ts). Runs on its own.
      */
     stemsStart(o: { project: string; clipId: string; mediaId: string; name: string; source: string; inUs: number; spanUs: number }): Promise<StemsJob | ServiceError>
+    /** Recognize music: the songs Shazam hears in `spanUs` of `source` from `inUs` (kept per stretch; `fresh` asks again). */
+    musicRecognise(o: { project: string; source: string; inUs: number; spanUs: number; fresh?: boolean }): Promise<MusicAnswer | ServiceError>
     /** A project's separations (running, failed or done); ones left unfinished are picked up again. */
     stemsJobs(project: string): Promise<StemsJob[]>
     /** Stops a running separation (by its folder) and removes what it made. */

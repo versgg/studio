@@ -114,7 +114,7 @@ const clockOf = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60
  * where in the clip it was heard and where that is in the recording, and the server's warning when
  * only an instrumental stretch plays. None found says so.
  */
-function Songs({ songs, clip }: { songs: Song[]; clip: Clip }) {
+export function Songs({ songs, speed = 1 }: { songs: Song[]; speed?: number }) {
   return (
     <>
       <Sec first title={songs.length > 1 ? 'Songs' : 'Song'} />
@@ -131,7 +131,7 @@ function Songs({ songs, clip }: { songs: Song[]; clip: Clip }) {
             </small>
             {s.heardAt != null && (
               <small>
-                Heard {clockOf(s.heardAt / (clip.speed ?? 1))} into the clip{s.trackAt ? `, ${clockOf(s.trackAt)} into the song` : ''}
+                Heard {clockOf(s.heardAt / speed)} into the clip{s.trackAt ? `, ${clockOf(s.trackAt)} into the song` : ''}
               </small>
             )}
             {s.note && <small className="stems-song-note">{s.note}</small>}
@@ -179,7 +179,7 @@ function Done({ clip, job, failed }: { clip: Clip; job: StemsJob; failed?: Stems
   }
   return (
     <>
-      {job.songs && <Songs songs={job.songs} clip={clip} />}
+      {job.songs && <Songs songs={job.songs} speed={clip.speed ?? 1} />}
       <div className="stems-head">
         <Sec first={!job.songs} title="Stems" />
         <span className="stems-meta">

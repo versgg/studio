@@ -23,6 +23,7 @@ import {
   mediaById,
   openChangeVoice,
   openChangeWords,
+  openRecognizeMusic,
   openVmake,
   paste,
   pasteAttributes,
@@ -122,6 +123,8 @@ export function clipMenu(): MenuEntry[] {
     ...(one?.track.main && media?.kind === 'video' ? [{ label: 'Remove text with Vmake…', run: () => openVmake({ mediaId: media.id, clipId: one.clip.id }) }] : []),
     ...(one?.track.main && media?.kind === 'video' ? [{ label: 'Dub…', run: () => openDub({ mediaId: media.id, clipId: one.clip.id }) }] : []),
     ...(speaking.length ? [{ label: 'Change voice…', run: () => openChangeVoice({ clipIds: speaking }) }] : []),
+    // The song in a clip's sound, from Shazam (the stretch it plays).
+    ...(one && media && !media.missing && !one.clip.busy && (media.kind === 'audio' || (media.hasAudio && !one.clip.detached)) ? [{ label: 'Recognize music…', run: () => openRecognizeMusic({ clipId: one.clip.id }) }] : []),
     // One sentence a translation, a dub or a Studio voiceover said: its words, to change and have said again.
     ...(one && (dubbed || canChangeWords(one.clip.id)) ? [{ label: 'Change words said…', run: () => openChangeWords(one.clip.id) }] : []),
     ...(dubbed ? [{ label: dubbed === 1 ? 'Reroll voice' : `Reroll voice (${dubbed} sentences)`, run: () => void rerollClips(sel) }] : []),
@@ -163,6 +166,7 @@ export function libraryMenu(): MenuEntry[] {
     { label: picked.length > 1 ? `Remove ${picked.length} from the library` : 'Remove from the library', keys: keysFor('del'), run: () => removeFromLibrary(picked.map((m) => m.id)) },
     ...(picked.length === 1 && picked[0].kind === 'video' && !picked[0].missing ? [{ label: 'Remove text with Vmake…', run: () => openVmake({ mediaId: picked[0].id }) }] : []),
     ...(addable.some((m) => m.kind === 'audio' || m.hasAudio) ? [{ label: 'Change voice…', run: () => openChangeVoice({ mediaIds: addable.filter((m) => m.kind === 'audio' || m.hasAudio).map((m) => m.id) }) }] : []),
+    ...(addable.length === 1 && (addable[0].kind === 'audio' || addable[0].hasAudio) ? [{ label: 'Recognize music…', run: () => openRecognizeMusic({ mediaId: addable[0].id }) }] : []),
     ...(picked.length === 1 ? [{ label: window.studio.platform === 'darwin' ? 'Show in Finder' : window.studio.platform === 'win32' ? 'Show in Explorer' : 'Show in Files', run: () => window.studio.app.showItem(picked[0].path) }] : []),
   ]
 }

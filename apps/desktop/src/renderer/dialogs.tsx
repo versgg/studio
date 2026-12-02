@@ -5,6 +5,7 @@ import type { VmakeAccount } from '../shared/api'
 import { vmakeCheck, vmakeHasToken, vmakeKnown, vmakeTokenSet } from './vmakeAccount'
 import { ChangeVoiceDialog, CloneDialogBody, DesignDialogBody, VoicePickerDialog } from './AudioPanel'
 import { DownloadDialogBody } from './DownloadDialog'
+import { MusicDialogBody } from './MusicDialog'
 import { ExportProjectsDialog } from './ExportProjectsDialog'
 import { ExportDialog } from './ExportDialog'
 import { ChangeWordsDialog, DirectorDialog, McpDialog, PrefsDialog, ReportDialog, SaveAsDialog, SaveLayoutDialog, StartDialog, VersionsDialog, WhatsNewDialog, WorkspacesDialog } from './ProjectDialogs'
@@ -31,7 +32,7 @@ function Modal({ title, onClose, children, wide }: { title: string; onClose: () 
   )
 }
 
-const close = () => setState({ dialog: null, exportClips: null, voiceTarget: null, wordsTarget: null })
+const close = () => setState({ dialog: null, exportClips: null, voiceTarget: null, wordsTarget: null, musicTarget: null })
 
 export function Dialogs() {
   const dialog = useStore((s) => s.dialog)
@@ -58,6 +59,12 @@ export function Dialogs() {
       </Modal>
     )
   if (dialog === 'changeWords') return <ChangeWordsDialog />
+  if (dialog === 'music')
+    return (
+      <Modal title="Recognize music" onClose={close}>
+        <MusicDialogBody close={close} />
+      </Modal>
+    )
   if (dialog === 'changeVoice')
     return (
       <Modal title="Change voice" onClose={close} wide>

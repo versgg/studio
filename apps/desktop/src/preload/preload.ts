@@ -80,6 +80,7 @@ const api: StudioApi = {
     directorFinish: (o) => ipcRenderer.invoke('director:finish', o),
     directorDiscard: (dir) => ipcRenderer.invoke('director:discard', dir),
     stemsStart: (o) => ipcRenderer.invoke('stems:start', o),
+    musicRecognise: (o) => ipcRenderer.invoke('music:recognise', o),
     stemsJobs: (project) => ipcRenderer.invoke('stems:jobs', project),
     stemsCancel: (dir) => ipcRenderer.invoke('stems:cancel', dir),
     onStemsJob(cb) {
