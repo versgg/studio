@@ -1368,6 +1368,21 @@ pub fn dispatch(engine: &Engine, method: &str, params: Value) -> Result<Value, R
             }
             engine.edit("Move clips", |p| p.move_many(&moves))
         }
+        "timeline.moveGroup" => {
+            // A selection on one track dragged up or down a layer together: `moves`
+            // [{ clipId, startUs }], all onto `trackId` or a new track at `newTrackAt`, one undo step.
+            let moves: Vec<(String, Us)> = params
+                .get("moves")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(|m| Some((m.get("clipId")?.as_str()?.to_string(), m.get("startUs")?.as_i64()?))).collect())
+                .unwrap_or_default();
+            if moves.is_empty() {
+                return Err(RpcError::invalid_params("moveGroup takes moves: [{ clipId, startUs }]"));
+            }
+            let track = params.get("trackId").and_then(Value::as_str).map(str::to_string);
+            let at = params.get("newTrackAt").and_then(Value::as_u64).map(|i| i as usize);
+            engine.edit("Move clips", |p| p.move_group(&moves, track.as_deref(), at).map(|t| json!({ "trackId": t })))
+        }
         "timeline.trim" => {
             let clip = s(&params, "clipId")?;
             let (in_us, dur) = (us(&params, "inUs").unwrap_or(0), us(&params, "durationUs").unwrap_or(0));

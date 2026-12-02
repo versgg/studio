@@ -2242,6 +2242,40 @@ export async function runUiCheck(win: BrowserWindow, out: string, clips: string[
      await window.studio.engine.call('timeline.delete', { clipIds: [a.clipId, b.clipId] }).catch(() => window.studio.engine.call('clip.delete', { clipIds: [a.clipId, b.clipId] }))
      return { movedS: +(da / 1e6).toFixed(2), revisions: steps }`,
   )
+  // Pieces of a sound selected on one track used to move along time only: dragged down a layer
+  // they stayed where they were (2026-12-02).
+  await step(
+    'Drag: sound clips selected on one track and dragged down a layer go onto that track together, at their times, as one undo step',
+    `const s0 = await __t.snap()
+     const m = s0.project.media.find((x) => x.kind === 'audio' && !x.missing && x.durationUs >= 1000000)
+     if (!m) throw new Error('no sound file in the project')
+     const call = (c, p) => window.studio.engine.call(c, p)
+     const a = await call('timeline.insert', { mediaId: m.id, atUs: 1000000, newTrack: true })
+     await call('timeline.trim', { clipId: a.clipId, inUs: 0, durationUs: 1000000, startUs: 1000000 })
+     const b = await call('timeline.insert', { mediaId: m.id, atUs: 3000000, trackId: a.trackId })
+     await call('timeline.trim', { clipId: b.clipId, inUs: 0, durationUs: 1000000, startUs: 3000000 })
+     const c = await call('timeline.insert', { mediaId: m.id, atUs: 6000000, newTrack: true })
+     await call('timeline.trim', { clipId: c.clipId, inUs: 0, durationUs: 500000, startUs: 6000000 })
+     const where = (s, id) => { const t = s.project.tracks.find((x) => x.clips.some((k) => k.id === id)); return { track: t.id, start: t.clips.find((k) => k.id === id).startUs } }
+     let s = await __t.snap()
+     if (where(s, b.clipId).track !== a.trackId || where(s, c.clipId).track === a.trackId) throw new Error('set-up: ' + JSON.stringify([where(s, a.clipId), where(s, b.clipId), where(s, c.clipId)]))
+     const ea = await __t.until(() => __t.clipEl(a.clipId), 3000, 'the first piece'), eb = await __t.until(() => __t.clipEl(b.clipId), 3000, 'the second piece'), ec = await __t.until(() => __t.clipEl(c.clipId), 3000, 'the clip on the other track')
+     __t.click(ea); __t.click(eb, { ctrlKey: true })
+     await __t.until(() => window.__studio.getState().selection.length === 2, 2000, 'both selected')
+     const before = await __t.snap()
+     const ra = __t.rect(ea), rc = __t.rect(ec)
+     await __t.drag(ea, ra.left + ra.width / 2, ra.top + ra.height / 2, ra.left + ra.width / 2, rc.top + rc.height / 2)
+     const after = await __t.rev(before.revision)
+     const [na, nb] = [where(after, a.clipId), where(after, b.clipId)]
+     const target = where(after, c.clipId).track
+     if (na.track !== target || nb.track !== target) throw new Error('they went to ' + [na.track, nb.track].join(' and ') + ', not the track below (' + target + ')')
+     if (nb.start - na.start !== 2000000) throw new Error('not 2 s apart any more: ' + (nb.start - na.start))
+     __t.key('z', { ctrlKey: true })
+     const undone = await __t.rev(after.revision)
+     if (where(undone, a.clipId).track !== a.trackId || where(undone, b.clipId).track !== a.trackId) throw new Error('one undo didn’t put them both back')
+     await call('timeline.delete', { clipIds: [a.clipId, b.clipId, c.clipId] }).catch(() => call('clip.delete', { clipIds: [a.clipId, b.clipId, c.clipId] }))
+     return { movedS: +((na.start - 1000000) / 1e6).toFixed(2), apart: (nb.start - na.start) / 1e6 }`,
+  )
   await step(
     'Drag: a text clip dragged above every row goes on a new text track on top, where its ghost showed',
     `${dragKit}

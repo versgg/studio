@@ -179,9 +179,11 @@ type Drag =
       picture: boolean
       /** Crossing over: up onto a track over the video, or down into the main track. */
       dest: 'over' | 'main' | null
-      /** Where it started, and the rest of the selection moving with it (each on its own track, by the same time). */
+      /** Where it started, and the rest of the selection moving with it, by the same time. */
       fromUs: Us
-      group: { id: string; startUs: Us; durationUs: Us }[]
+      group: { id: string; startUs: Us; durationUs: Us; trackId: string; fadeInUs: Us; fadeOutUs: Us }[]
+      /** The whole selection is on the held clip's track: it can go up or down a layer together. */
+      oneRow: boolean
       /** The rest of a selection on the main track, held with this one: lifted up together, each `offUs` from it (as they sit now). */
       lift: { id: string; offUs: Us; durationUs: Us }[]
     } & Landing)
@@ -226,17 +228,30 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
  * True if a clip fits on `track` from `start` among its other clips (the engine's `fits`):
  * on a sound track two clips may overlap by as much as both their fades cover.
  */
-function fitsOn(track: Track, clip: { id: string; durationUs: Us; fadeInUs?: Us; fadeOutUs?: Us }, start: Us): boolean {
+/** One clip of a selection moved together: where it sits from the block's start. */
+interface Part {
+  offUs: Us
+  durationUs: Us
+  fadeInUs?: Us
+  fadeOutUs?: Us
+}
+
+function fitsOn(track: Track, clip: { id: string; durationUs: Us; fadeInUs?: Us; fadeOutUs?: Us; parts?: Part[]; skip?: Set<string> }, start: Us): boolean {
+  // A selection moved together fits where each of its clips does, the selection itself left out.
+  if (clip.parts) return clip.parts.every((p) => fitsOn(track, { id: clip.id, durationUs: p.durationUs, fadeInUs: p.fadeInUs, fadeOutUs: p.fadeOutUs, skip: clip.skip }, start + p.offUs))
   const end = start + clip.durationUs
   return track.clips.every((o) => {
     const overlap = Math.min(end, o.startUs + o.durationUs) - Math.max(start, o.startUs)
-    if (o.id === clip.id || overlap <= 0) return true
+    if (o.id === clip.id || clip.skip?.has(o.id) || overlap <= 0) return true
     const a = { start: o.startUs, end: o.startUs + o.durationUs, in: o.fadeInUs ?? 0, out: o.fadeOutUs ?? 0 }
     const b = { start, end, in: clip.fadeInUs ?? 0, out: clip.fadeOutUs ?? 0 }
     const [first, second] = a.start < b.start ? [a, b] : [b, a]
     return track.kind === 'audio' && second.start > first.start && second.end > first.end && overlap <= first.out && overlap <= second.in
   })
 }
+
+/** A selection on one track dragged onto another row, or a new track: it goes there together. */
+const groupAway = (d: { group: unknown[]; oneRow: boolean; newAt: number | null; rowId: string; trackId: string }) => d.group.length > 0 && d.oneRow && (d.newAt != null || (!!d.rowId && d.rowId !== d.trackId))
 
 /** Where a clip dropped at `at` lands on the magnetic main track (same rule as the engine). */
 function mainIndexAt(clips: { start: Us; dur: Us }[], at: Us): number {
@@ -547,7 +562,7 @@ export function TimelinePanel() {
       if (active?.type === 'move' && active.started && active.group.length) {
         const shift = active.atUs - active.fromUs
         const moved = new Set(active.group.map((g) => g.id))
-        items = items.map((p) => (moved.has(p.clip.id) ? { ...p, start: p.start + shift } : p))
+        items = groupAway(active) ? items.filter((p) => !moved.has(p.clip.id)) : items.map((p) => (moved.has(p.clip.id) ? { ...p, start: p.start + shift } : p))
       }
       // An overlay's picture coming down into the magnetic main track: a gap opens where it will go.
       if (active?.type === 'move' && active.started && active.dest === 'main' && !active.main && packed) {
@@ -621,7 +636,7 @@ export function TimelinePanel() {
    * that has no room. Sound stays among the sound rows (the empty one under them is a new
    * track), the rest among the rows over the video (at the video or below it: just above it).
    */
-  const aim = (lane: Lane, y: number, clip: { id: string; durationUs: Us; fadeInUs?: Us; fadeOutUs?: Us }, start: Us, stay?: string): Landing => {
+  const aim = (lane: Lane, y: number, clip: { id: string; durationUs: Us; fadeInUs?: Us; fadeOutUs?: Us; parts?: Part[]; skip?: Set<string> }, start: Us, stay?: string): Landing => {
     const audio = lane === 'audio'
     const lanes = rows.filter((r) => (audio ? r.kind === 'audio' || r.kind === 'new' : r.kind === 'overlay' || r.kind === 'main'))
     if (!lanes.length) return { rowId: '', newAt: tracks.length, line: null }
@@ -828,16 +843,18 @@ export function TimelinePanel() {
       } else {
         const picture = !!media && media.kind !== 'audio' && !found.c.text && !found.c.caption && (found.t.main || (!audio && roleOf(found.t) === 'overlay'))
         const lane: Lane = audio ? 'audio' : found.t.main ? 'overlay' : roleOf(found.t)
-        // One of several selected clips: the others move with it, by the same time, each on its own track.
+        // One of several selected clips: the others move with it, by the same time. All on this
+        // clip's track, they can go up or down a layer together; on several tracks, along time only.
         const sel = getState().selection
         const group = !found.t.main && sel.length > 1 && sel.includes(id)
-          ? snap.project.tracks.filter((t) => !t.main && !t.locked).flatMap((t) => t.clips.filter((c) => c.id !== id && sel.includes(c.id) && !c.busy)).map((c) => ({ id: c.id, startUs: c.startUs, durationUs: c.durationUs }))
+          ? snap.project.tracks.filter((t) => !t.main && !t.locked).flatMap((t) => t.clips.filter((c) => c.id !== id && sel.includes(c.id) && !c.busy).map((c) => ({ id: c.id, startUs: c.startUs, durationUs: c.durationUs, trackId: t.id, fadeInUs: c.fadeInUs ?? 0, fadeOutUs: c.fadeOutUs ?? 0 })))
           : []
+        const oneRow = group.length > 0 && group.every((g) => g.trackId === found.t.id)
         // Several main-track clips selected: dragged up off the main track, they all go, together.
         const lift = found.t.main && picture && sel.length > 1 && sel.includes(id)
           ? found.t.clips.filter((c) => c.id !== id && sel.includes(c.id) && !c.busy && mediaById(snap, c.mediaId)?.kind !== 'audio').map((c) => ({ id: c.id, offUs: c.startUs - found.c.startUs, durationUs: c.durationUs }))
           : []
-        update({ type: 'move', clipId: id, main: found.t.main, free: !ripple, trackId: found.t.id, lane, x0: e.clientX, y0: e.clientY, grabUs: timeAt(e.clientX) - found.c.startUs, started: false, atUs: found.c.startUs, rowId: found.t.id, newAt: null, line: null, snapUs: null, picture, dest: null, fromUs: found.c.startUs, group, lift })
+        update({ type: 'move', clipId: id, main: found.t.main, free: !ripple, trackId: found.t.id, lane, x0: e.clientX, y0: e.clientY, grabUs: timeAt(e.clientX) - found.c.startUs, started: false, atUs: found.c.startUs, rowId: found.t.id, newAt: null, line: null, snapUs: null, picture, dest: null, fromUs: found.c.startUs, group, oneRow, lift })
       }
       return
     }
@@ -900,6 +917,26 @@ export function TimelinePanel() {
     const t = timeAt(e.clientX)
     const y = yIn(e.clientY)
     const video = rows.find((r) => r.kind === 'main')
+    if (d.group.length) {
+      const held = snap.project.tracks.flatMap((x) => x.clips).find((c) => c.id === d.clipId)!
+      const all = [{ id: d.clipId, startUs: d.fromUs, durationUs: held.durationUs, fadeInUs: held.fadeInUs ?? 0, fadeOutUs: held.fadeOutUs ?? 0 }, ...d.group]
+      let shift = Math.max(t - d.grabUs - d.fromUs, -Math.min(...all.map((g) => g.startUs)))
+      const s = snapTo(all.flatMap((g) => [g.startUs + shift, g.startUs + shift + g.durationUs]), new Set(all.map((g) => g.id)))
+      shift = Math.max(shift + s.shift, -Math.min(...all.map((g) => g.startUs)))
+      if (!d.oneRow) {
+        update({ ...d, started: true, dest: null, atUs: d.fromUs + shift, rowId: d.trackId, newAt: null, line: null, snapUs: s.at })
+        return
+      }
+      // All on one track: the selection is one block, landing on a row of its kind where every
+      // one of its clips fits (itself left out), or on a new track where the line shows.
+      const from = Math.min(...all.map((g) => g.startUs)) + shift
+      const parts = all.map((g) => ({ offUs: g.startUs + shift - from, durationUs: g.durationUs, fadeInUs: g.fadeInUs, fadeOutUs: g.fadeOutUs }))
+      const block = { id: d.clipId, durationUs: Math.max(...parts.map((p) => p.offUs + p.durationUs)), parts, skip: new Set(all.map((g) => g.id)) }
+      const to = aim(d.lane, y, block, from, d.started ? d.rowId : d.trackId)
+      if (dragLog) dragLog({ group: all.length, y: Math.round(y), rowId: to.rowId, newAt: to.newAt, line: to.line })
+      update({ ...d, started: true, dest: null, atUs: d.fromUs + shift, ...to, snapUs: s.at })
+      return
+    }
     // Pictures stack as you like: a video-track clip stays in the video track at it (or below
     // it) and goes up onto the tracks over it above; an overlay's picture comes back down into it.
     const inMain = !!video && (d.main ? !d.picture || y >= video.top : d.picture && y >= video.top && !video.track?.locked)
@@ -910,14 +947,6 @@ export function TimelinePanel() {
       return
     }
     const clip = snap.project.tracks.flatMap((x) => x.clips).find((c) => c.id === d.clipId)!
-    if (d.group.length) {
-      const all = [{ id: d.clipId, startUs: d.fromUs, durationUs: clip.durationUs }, ...d.group]
-      let shift = Math.max(t - d.grabUs - d.fromUs, -Math.min(...all.map((g) => g.startUs)))
-      const s = snapTo(all.flatMap((g) => [g.startUs + shift, g.startUs + shift + g.durationUs]), new Set(all.map((g) => g.id)))
-      shift = Math.max(shift + s.shift, -Math.min(...all.map((g) => g.startUs)))
-      update({ ...d, started: true, dest: null, atUs: d.fromUs + shift, rowId: d.trackId, newAt: null, line: null, snapUs: s.at })
-      return
-    }
     // Main-track clips lifted together: none before 0, and they land where all of them fit.
     const first = Math.min(0, ...(inMain ? [] : d.lift.map((l) => l.offUs)))
     let start = Math.max(-first, t - d.grabUs)
@@ -1009,8 +1038,14 @@ export function TimelinePanel() {
       p = call('timeline.liftMany', { moves, ...(d.newAt != null ? { newTrackAt: d.newAt } : { trackId: d.rowId }) })
     } else if (d.started && d.group.length) {
       const shift = d.atUs - d.fromUs
-      if (!shift) return
-      p = call('timeline.moveMany', { moves: [{ clipId: d.clipId, startUs: Math.round(d.atUs) }, ...d.group.map((g) => ({ clipId: g.id, startUs: Math.round(g.startUs + shift) }))] })
+      const moves = [{ clipId: d.clipId, startUs: Math.round(d.atUs) }, ...d.group.map((g) => ({ clipId: g.id, startUs: Math.round(g.startUs + shift) }))]
+      if (groupAway(d)) {
+        // The selection up or down a layer together, onto the row or the new track the ghosts showed.
+        p = call('timeline.moveGroup', { moves, ...(d.newAt != null ? { newTrackAt: d.newAt } : { trackId: d.rowId }) })
+      } else {
+        if (!shift) return
+        p = call('timeline.moveMany', { moves })
+      }
     } else if (d.started) {
       if (d.newAt != null) {
         // A new track where the ghost showed it: between two rows, above them all, or under the sound.
@@ -1232,6 +1267,34 @@ export function TimelinePanel() {
                     </button>
                   )),
               )}
+            {ghost &&
+              moving &&
+              groupAway(moving) &&
+              moving.group.map((g) => {
+                const c = snap?.project.tracks.flatMap((t) => t.clips).find((x) => x.id === g.id)
+                return c ? (
+                  <ClipView
+                    key={`group-${c.id}`}
+                    clip={c}
+                    media={mediaById(snap, c.mediaId)}
+                    x={px(g.startUs + moving.atUs - moving.fromUs)}
+                    w={px(c.durationUs)}
+                    inUs={c.inUs}
+                    dur={c.durationUs}
+                    top={ghostTop}
+                    h={ghostH}
+                    pps={pps}
+                    variant={ghostVariant}
+                    tone={ghostRow?.tone ?? ghost.tone ?? 'music'}
+                    role={ghostRow?.role ?? (ghost.lane === 'audio' ? undefined : ghost.lane)}
+                    selected
+                    linked={linkage && !!c.link}
+                    ghost
+                    waveforms={showWaveforms}
+                    thumbnails={showThumbnails}
+                  />
+                ) : null
+              })}
             {ghost &&
               moving &&
               !ghostAtPointer &&

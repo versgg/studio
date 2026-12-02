@@ -1440,6 +1440,54 @@ impl Project {
         Ok(landed)
     }
 
+    /// A selection on one track (not the main one) dragged up or down a layer together: each
+    /// clip to its own start (`moves`), all onto one track: `track_id`, or a new track made at
+    /// `new_at` (an index in the track list the caller saw). The earliest goes first and the
+    /// rest follow it onto the track it landed on. Before (2026-12-02) a selection only ever
+    /// moved along time, each clip on its own track. Returns that track's id.
+    pub fn move_group(&mut self, moves: &[(String, Us)], track_id: Option<&str>, new_at: Option<usize>) -> R<String> {
+        let ids: Vec<String> = moves.iter().map(|(id, _)| id.clone()).collect();
+        if ids.is_empty() {
+            return err("Nothing to move");
+        }
+        self.check_unlocked(&ids)?;
+        let mut from: Option<usize> = None;
+        for id in &ids {
+            let (t, _) = self.find_clip(id).ok_or_else(|| EditError(format!("no clip {id}")))?;
+            if self.tracks[t].main {
+                return err("Clips on the main track are lifted together (timeline.liftMany)");
+            }
+            if from.is_some_and(|f| f != t) {
+                return err("Those clips are on different tracks");
+            }
+            from = Some(t);
+        }
+        if new_at.is_none() {
+            let lane = self.lane_of(from.unwrap_or(0));
+            let target = track_id.and_then(|id| self.tracks.iter().position(|t| t.id == id)).ok_or_else(|| EditError("No track to move them onto".into()))?;
+            if self.tracks[target].main || !lane.holds(&self.tracks[target]) {
+                return err("Those clips don't go on that kind of track");
+            }
+            if self.tracks[target].locked {
+                return err("That track is locked");
+            }
+        }
+        let mut order = moves.to_vec();
+        order.sort_by_key(|(_, to)| *to);
+        let (first, to) = &order[0];
+        let landed = match new_at {
+            Some(index) => self.move_to_new_track(first, *to, index)?,
+            None => {
+                self.move_clip(first, *to, track_id)?;
+                self.find_clip(first).map(|(t, _)| self.tracks[t].id.clone()).unwrap_or_default()
+            }
+        };
+        for (id, to) in &order[1..] {
+            self.move_clip(id, *to, Some(&landed))?;
+        }
+        Ok(landed)
+    }
+
     /// A main-track picture lifted onto a track over the video, starting at `start_us`. Over an
     /// overlay track it goes on that track if it fits there, else on a new overlay track just
     /// above it; over a track of another kind (text, stickers) on a new one above that; with an
@@ -2686,6 +2734,42 @@ mod tests {
         assert!(p.main_track().clips.is_empty() && on(&p, &ids[0]) == t2 && on(&p, &ids[1]) == t2);
         // Only main-track clips.
         assert!(p.lift_many(&[(b.clone(), 0)], Some("above"), None).is_err());
+    }
+
+    #[test]
+    fn a_selection_on_one_track_moves_down_or_up_a_layer_together() {
+        // Repro (2026-12-02): pieces of a voiceover selected on one sound track and dragged down
+        // a layer stayed where they were (a selection only moved along time).
+        let mut p = project();
+        let a = p.insert_on_new_track("vo", 0).unwrap();
+        let home = p.tracks[p.find_clip(&a).unwrap().0].id.clone();
+        let b = p.insert_on_new_track("vo", 0).unwrap();
+        let (bt, bi) = p.find_clip(&b).unwrap();
+        let mut moved = p.tracks[bt].clips.remove(bi);
+        moved.start_us = 12 * SECOND;
+        let ti = p.find_clip(&a).unwrap().0;
+        p.tracks[ti].clips.push(moved);
+        p.normalize();
+        let on = |p: &Project, id: &str| p.tracks[p.find_clip(id).unwrap().0].id.clone();
+        assert_eq!(on(&p, &b), home, "both pieces on one track to start with");
+        let other = p.insert_on_new_track("vo", 30 * SECOND).unwrap();
+        let below = on(&p, &other);
+        // Down onto the next sound track (where there's room), half a second later.
+        let t = p.move_group(&[(b.clone(), 12 * SECOND + SECOND / 2), (a.clone(), SECOND / 2)], Some(&below), None).unwrap();
+        assert_eq!(t, below);
+        assert_eq!((on(&p, &a), on(&p, &b)), (below.clone(), below.clone()), "both went down together");
+        assert_eq!((p.clip(&a).unwrap().start_us, p.clip(&b).unwrap().start_us), (SECOND / 2, 12 * SECOND + SECOND / 2), "each at its own start");
+        // And onto a new track of their own, made where the drop showed it.
+        let n = p.tracks.len();
+        let t2 = p.move_group(&[(a.clone(), 0), (b.clone(), 12 * SECOND)], None, Some(n)).unwrap();
+        assert!(t2 != below && on(&p, &a) == t2 && on(&p, &b) == t2);
+        assert_eq!(p.track(&t2).unwrap().kind, TrackKind::Audio);
+        // Not from two tracks at once, not onto a track of another kind, not off the main track.
+        assert!(p.move_group(&[(a.clone(), 0), (other.clone(), 30 * SECOND)], Some(&below), None).is_err());
+        p.insert("a", 0).unwrap();
+        let main_clip = p.main_track().clips[0].id.clone();
+        assert!(p.move_group(&[(a.clone(), 0)], Some(&p.main_track().id.clone()), None).is_err());
+        assert!(p.move_group(&[(main_clip, 0)], Some(&below), None).is_err());
     }
 
     #[test]
