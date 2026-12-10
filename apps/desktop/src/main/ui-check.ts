@@ -3705,6 +3705,33 @@ export async function runUiCheck(win: BrowserWindow, out: string, clips: string[
 
   // Captions made from words (no server), to see the panels with a long list: the Library tab,
   // the Inspector's lines and its Text tab.
+  // Shadow › Colour: the shadow takes a colour of its own and keeps its opacity (2026-12-10).
+  await step(
+    'Text: Shadow › Colour gives the shadow a colour of its own, keeping its opacity, drawn into the text',
+    `const dev = window.__studioDev
+     const look = await dev.textRender.renderTextClip({ ...dev.presets.DEFAULT_TEXT, content: 'Shadow colour', size: 80 }, 'uicheck-shadow')
+     const id = (await window.studio.engine.call('text.add', { atUs: 200000, durationUs: 900000, text: look })).clipId
+     const clipOf = async () => (await __t.snap()).project.tracks.flatMap((t) => t.clips).find((c) => c.id === id)
+     await window.studio.engine.call('playback.seek', { positionUs: 500000 })
+     await __t.until(() => __t.clipEl(id), 3000, 'the text on the timeline')
+     __t.click(__t.clipEl(id))
+     ;(await __t.until(() => __t.qa('.insp-tabs button').find((b) => b.textContent.trim() === 'Text'), 3000, 'the Text tab')).click()
+     const tick = await __t.until(() => __t.q('.inspector .insp-all input'), 3000, 'Apply to all text')
+     if (tick.checked) tick.click()
+     const sw = await __t.until(() => __t.q('.inspector button[role="switch"][aria-label="Shadow"]'), 3000, 'the Shadow switch')
+     if (sw.getAttribute('aria-checked') !== 'true') sw.click()
+     await __t.until(async () => !!(await clipOf()).text.shadow, 5000, 'the shadow on')
+     const sec = sw.closest('.insp-sec')
+     const row = await __t.until(() => sec.nextElementSibling?.querySelector('.insp-swatches[aria-label="Colour"]') && sec.nextElementSibling, 3000, 'the shadow’s Colour row')
+     const before = (await clipOf()).text.shadow.color
+     row.querySelector('button[aria-label="#FFFFFF"]').click()
+     const c = await __t.until(async () => { const c = await clipOf(); return c.text.shadow.color.toUpperCase().startsWith('#FFFFFF') && c }, 5000, 'the shadow white')
+     if (c.text.shadow.color.slice(7).toUpperCase() !== before.slice(7).toUpperCase()) throw new Error('opacity changed: ' + before + ' → ' + c.text.shadow.color)
+     if (!c.text.png || !/cap-|txt-|\\.png$/.test(c.text.png)) throw new Error('no drawing: ' + c.text.png)
+     const shown = row.querySelector('button[aria-pressed="true"]')?.getAttribute('aria-label')
+     await window.studio.engine.call('timeline.delete', { clipIds: [id] }).catch(() => window.studio.engine.call('clip.delete', { clipIds: [id] }))
+     return { before, after: c.text.shadow.color, swatchShown: shown }`,
+  )
   await step(
     'Captions look: 60 lines, the Inspector lists them and the Library tab shows the language',
     `const dev = window.__studioDev

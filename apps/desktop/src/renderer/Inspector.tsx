@@ -989,6 +989,7 @@ function TextView({ clip, track }: { clip: Clip; track: Track }) {
           <Sec title="Shadow" on={!!spec.shadow} onToggle={(x) => put({ shadow: x ? { color: '#00000099', blur: 12, x: 0, y: 4 } : null })} onReset={() => put({ shadow: { color: '#00000099', blur: 12, x: 0, y: 4 } })} />
           {spec.shadow && (
             <>
+              <ColourRow label="Colour" value={spec.shadow.color} colours={colours} onPick={(c) => put({ shadow: { ...spec.shadow!, color: withA(c, alphaOf(spec.shadow!.color)) } })} />
               <SliderRow label="Opacity" value={Math.round(alphaOf(spec.shadow.color) * 100)} min={0} max={100} reset={60} format={(x) => `${x} %`} onLive={(x) => put({ shadow: { ...spec.shadow!, color: withA(spec.shadow!.color, x / 100) } })} onCommit={(x) => put({ shadow: { ...spec.shadow!, color: withA(spec.shadow!.color, x / 100) } })} />
               <SliderRow label="Blur" value={Math.round(spec.shadow.blur)} min={0} max={60} reset={12} format={(x) => `${x} px`} onLive={(x) => put({ shadow: { ...spec.shadow!, blur: x } })} onCommit={(x) => put({ shadow: { ...spec.shadow!, blur: x } })} />
               <SliderRow label="Distance" value={Math.round(spec.shadow.y)} min={-30} max={30} reset={4} center={0} format={(x) => `${x} px`} onLive={(x) => put({ shadow: { ...spec.shadow!, y: x } })} onCommit={(x) => put({ shadow: { ...spec.shadow!, y: x } })} />
